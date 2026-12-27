@@ -1,0 +1,11 @@
+# Build & Visual Studio outputs
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+.vscode/
+*.exe
+*.pdb
+*.zip
