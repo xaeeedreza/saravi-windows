@@ -109,7 +109,13 @@ public sealed record RenderParameters(
     bool EnableEis = false,
     bool ZebraEnabled = false,
     bool FocusPeaking = false,
-    long FrameIndex = 0
+    long FrameIndex = 0,
+    float EvoMtfGain = 0.56f,
+    float EvoMtfThreshold = 4.2f,
+    float EvoBlackPull = 0.42f,
+    float EvoWbBlend = 0.22f,
+    float EvoDenoiseBias = 0.0f,
+    bool IsBridgeFastPath = false
 );
 
 public readonly record struct ProcessedFrame(byte[] Pixels, int Width, int Height);

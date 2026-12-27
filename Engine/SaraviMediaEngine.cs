@@ -18,10 +18,10 @@ using Windows.Storage;
 namespace SaraviWindows.Engine;
 
 /// <summary>
-/// Saravi Windows v3.1.0 Hardened Root Camera Engine:
-///  - Selects smooth >=24fps formats first (avoids sluggish 10fps webcam modes)
-///  - Requests top-down MediaEncodingSubtypes.Nv12 first & verifies exact plane strides before copy
-///  - Falls back to Bgra8 and checks MF_MT_DEFAULT_STRIDE negative bottom-up flag automatically
+/// Saravi Windows v3.2.0 Hardened Root Camera Engine:
+///  - Prioritizes uncompressed 4:2:2 YUY2/UYVY &gt; NV12 &gt; MJPG (doubles chroma fidelity over lossy MJPG!)
+///  - Binds direct UVC Silicon ISP (IAMVideoProcAmp + IAMCameraControl) immediately on open
+///  - Stride-verified top-down NV12 LockBuffer ingest with automatic Bgra8 fallback
 ///  - Guards ZoomControl.Supported before reading Min/Max/Step
 /// </summary>
 public sealed class SaraviMediaEngine : IAsyncDisposable
@@ -42,6 +42,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
 
     public CameraDeviceOption? ActiveDevice { get; private set; }
     public CameraFormatOption? ActiveFormat { get; private set; }
+    public SaraviUvcHardwareController SiliconIsp { get; } = new();
     public bool IsRecording => _isRecording;
     public bool UsingNv12Pipeline => _usingNv12Reader;
 
@@ -103,10 +104,11 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
             })
             .GroupBy(f => f.Label)
             .Select(g => g.First())
-            // Prefer smooth >=24fps first, then highest resolution, then fps
+            // Prefer smooth >=24fps first, then highest resolution, then uncompressed 4:2:2 YUY2/UYVY > NV12 > MJPG, then fps
             .OrderByDescending(f => f.Fps >= 24.0 ? 1 : 0)
             .ThenByDescending(f => prefer60Fps && f.Fps >= 50.0 ? 1 : 0)
             .ThenByDescending(f => (ulong)f.Width * f.Height)
+            .ThenByDescending(f => SubtypeQualityRank(f.Subtype))
             .ThenByDescending(f => f.Fps)
             .ToList();
 
@@ -115,7 +117,20 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
             await ApplyFormatAsync(formats[0]);
         }
 
+        // Direct hardware-to-software UVC Silicon ISP Studio Profile unlock
+        SiliconIsp.BindAndApplyStudioProfile(device.Name);
+
         return formats;
+    }
+
+    private static int SubtypeQualityRank(string? subtype)
+    {
+        if (string.IsNullOrEmpty(subtype)) return 0;
+        string s = subtype.ToUpperInvariant();
+        if (s.Contains("YUY2") || s.Contains("UYVY")) return 3;
+        if (s.Contains("NV12")) return 2;
+        if (s.Contains("MJPG")) return 1;
+        return 0;
     }
 
     public async Task ApplyFormatAsync(CameraFormatOption option)
@@ -422,7 +437,8 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         sb.AppendLine($"Device: {ActiveDevice?.Name ?? "None"}");
         sb.AppendLine($"Native Format: {ActiveFormat?.Label ?? "None"}");
         sb.AppendLine($"Ingest: {(_usingNv12Reader ? "Top-Down NV12 (stride-verified) -> OpenCvSharp4" : "BGRA8 (stride-checked)")}");
-        sb.AppendLine("Optics: Canon EOS R5 II + EF-S 18-55mm IS STM • v3.1 YCrCb Split + MTF + LinearRaw 16-bit DNG 1.4 Enabled");
+        sb.AppendLine("Optics: Canon EOS R5 II + EF-S 18-55mm IS STM • v3.2 YCrCb + Auto-Evolution + LinearRaw DNG 1.4");
+        sb.AppendLine(SiliconIsp.BuildSiliconProbeReport());
         sb.AppendLine("----------------------------------------");
         var vdc = _capture?.VideoDeviceController;
         if (vdc != null)

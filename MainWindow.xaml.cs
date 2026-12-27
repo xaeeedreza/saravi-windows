@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private readonly SaraviFrameProcessor _processor = new();
     private readonly SaraviPhoneBridge _bridge = new();
     private readonly SaraviLightSensorEngine _lightSensor = new();
+    private readonly SaraviAutoEvolutionEngine _evolution = new();
     private readonly SaraviDurabilityGuard _durability = new();
     private readonly DispatcherTimer _watchdogTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _reticleTimer = new() { Interval = TimeSpan.FromSeconds(4) };
@@ -167,10 +168,10 @@ public partial class MainWindow : Window
         {
             var formats = await _media.OpenDeviceAsync(dev, _fpsMode == TargetFpsMode.Fps60);
             _media.TrySetPowerlineFrequency(_durability.Settings.Powerline50Hz);
-            _media.TrySetBacklightCompensation(true);
+            // BacklightComp=true washes out indoor Realtek HP Webcam contrast — SiliconIsp disables it!
             FormatCombo.ItemsSource = formats;
             if (formats.Count > 0) FormatCombo.SelectedIndex = 0;
-            StatusText.Text = $"SARAVI v3.1 • {dev.Name} • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}";
+            StatusText.Text = $"SARAVI v3.2 • {dev.Name} • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}";
         }
         catch (Exception ex)
         {
@@ -184,7 +185,7 @@ public partial class MainWindow : Window
         if (FormatCombo.SelectedItem is not CameraFormatOption fmt) return;
         if (_media.ActiveFormat?.Label == fmt.Label) return;
         await _media.ApplyFormatAsync(fmt);
-        StatusText.Text = $"SARAVI v3.1 • IN {fmt.Label}";
+        StatusText.Text = $"SARAVI v3.2 • IN {fmt.Label}";
     }
 
     private void OutputResCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -195,6 +196,7 @@ public partial class MainWindow : Window
     private RenderParameters BuildRenderParameters(float shaderZoom, OutputResolutionMode modeOverride)
     {
         int equivMm = Math.Clamp((int)MathF.Round(18.0f * _currentZoom), 18, 200);
+        var evo = _evolution.ActiveGenome;
         return new RenderParameters(
             OutputMode: modeOverride,
             ShaderZoom: shaderZoom,
@@ -221,7 +223,13 @@ public partial class MainWindow : Window
             EnableEis: _eisEnabled,
             ZebraEnabled: _zebraEnabled,
             FocusPeaking: _peakEnabled,
-            FrameIndex: _frameCounter
+            FrameIndex: _frameCounter,
+            EvoMtfGain: evo.MtfGain,
+            EvoMtfThreshold: evo.MtfThreshold,
+            EvoBlackPull: evo.BlackPullFactor,
+            EvoWbBlend: evo.WbBlend,
+            EvoDenoiseBias: evo.DenoiseBias,
+            IsBridgeFastPath: _bridge.IsConnected && modeOverride != OutputResolutionMode.Qhd2K
         );
     }
 
@@ -244,7 +252,7 @@ public partial class MainWindow : Window
             double hwMax = Math.Max(1.0, _media.MaxHardwareZoom);
             float shaderZoom = (float)Math.Max(1.0, _currentZoom / Math.Min(_currentZoom, hwMax));
 
-            ProcessedFrame pf = _processor.ProcessLiveFast(bgra, width, height, BuildRenderParameters(shaderZoom, _outputMode));
+            ProcessedFrame pf = _processor.ProcessLiveFast(bgra, width, height, BuildRenderParameters(shaderZoom, _bridge.IsConnected ? OutputResolutionMode.Native : _outputMode));
             int outW = pf.Width; int outH = pf.Height;
             _lastLiveOutW = outW; _lastLiveOutH = outH;
 
@@ -260,7 +268,15 @@ public partial class MainWindow : Window
                 _fpsWindowStart = DateTime.UtcNow;
             }
             sw.Stop();
-            _durability.RecordFrameDurationMs(sw.Elapsed.TotalMilliseconds);
+            double frameMs = sw.Elapsed.TotalMilliseconds;
+            _durability.RecordFrameDurationMs(frameMs);
+
+            // Closed-loop 5-axis Auto-Evolution co-optimizing software DSP + hardware UVC silicon ISP
+            if (!_bridge.IsConnected && (_frameCounter % 60 == 0))
+            {
+                _evolution.ObserveAndEvolve(pf.Pixels, outW, outH, _lightSensor.LowLightGain, frameMs);
+                _evolution.ApplyToHardwareIsp(_media.SiliconIsp, _lightSensor.LowLightGain);
+            }
 
             byte[] pixels = pf.Pixels;
             int[] histSnap = _histEnabled && (_frameCounter % 5 == 0) ? (int[])_processor.LastHistogram64.Clone() : Array.Empty<int>();
@@ -289,8 +305,9 @@ public partial class MainWindow : Window
                 if (histSnap.Length == 64) RenderHistogram(histSnap);
 
                 string recTag = _videoWriter != null || _media.IsRecording ? $" • REC {(int)_fpsMode}fps" : "";
+                string bridgeTag = _bridge.IsConnected ? $" • BR {_bridge.BridgeFps}fps (drop {_bridge.DroppedFrames})" : "";
                 int equivMm = Math.Clamp((int)MathF.Round(18.0f * _currentZoom), 18, 200);
-                StatusText.Text = $"SARAVI v3.1 • {equivMm}mm • {outW}×{outH} • {_currentFps}fps • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}{recTag}";
+                StatusText.Text = $"SARAVI v3.2 • {equivMm}mm • {outW}×{outH} • {_currentFps}fps • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}{bridgeTag}{recTag}";
             });
         }
         catch (Exception ex) { _durability.LogCrash("HandleIncomingFrame", ex); }
@@ -423,9 +440,10 @@ public partial class MainWindow : Window
     private void BtnProbe_Click(object sender, RoutedEventArgs e)
     {
         string report = _media.BuildProbeReport() +
+                        "\n--- Auto-Evolution Optical Engine ---\n" + _evolution.StatusSummary() +
                         "\n--- Autonomous Light Sensor ---\n" + _lightSensor.StatusSummary() +
                         "\n--- Durability Guard ---\n" + _durability.BuildHealthReport();
-        MessageBox.Show(report, "Saravi Windows v3.1 Optical & Durability Probe", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(report, "Saravi Windows v3.2 Silicon ISP & Evolution Probe", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void BtnHist_Click(object sender, RoutedEventArgs e) { _histEnabled = !_histEnabled; UpdateToggleVisuals(); }

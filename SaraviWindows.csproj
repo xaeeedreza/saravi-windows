@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <AssemblyName>SaraviWindows</AssemblyName>
     <RootNamespace>SaraviWindows</RootNamespace>
-    <Version>3.1.0</Version>
+    <Version>3.2.0</Version>
     <Authors>Saeed (Saravi Studio)</Authors>
     <Product>Saravi Camera for Windows (Canon R5 II • 18-55 IS STM • OpenCV 2K Studio)</Product>
     <ApplicationIcon>Assets\saravi.ico</ApplicationIcon>

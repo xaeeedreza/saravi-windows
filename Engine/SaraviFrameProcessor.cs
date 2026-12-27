@@ -8,14 +8,13 @@ using SaraviWindows.Models;
 namespace SaraviWindows.Engine;
 
 /// <summary>
-/// Saravi Windows v3.1.0 Native C++ SIMD/AVX2 OpenCvSharp4 Studio Optical Engine:
+/// Saravi Windows v3.2.0 Native C++ SIMD/AVX2 OpenCvSharp4 Studio Optical Engine:
 ///  - Zero-Freeze EnsureOddKernel() guard across EVERY Cv2.GaussianBlur invocation
+///  - Self-evolving optical overrides (EvoMtfGain, EvoMtfThreshold, EvoBlackPull, EvoWbBlend, EvoDenoiseBias)
+///  - Sub-pixel PhaseCorrelate Multi-Frame Super-Resolution alignment inside FuseHdrMaster
 ///  - Zero-Ghost Temporal Gate (MotionCutoff=16, MaxHistoryFactor=0.28, instant snap on motion)
-///  - Decoupled YCrCb Chroma/Luma Split Denoise (strong chroma cleanup, sharp edge-preserving luma!)
-///  - Bounded Gray-World WB + 2nd-percentile Black-Point Anchor (eliminates muddy indoor haze)
-///  - Live Cubic Upscale to 1280px + Thresholded Optical MTF Unsharp Mask (zero live CLAHE block noise!)
-///  - Half-Res Smooth Dual-Plane AF/NEAR/FAR Bokeh (4x faster & creamier!)
-///  - 2K Master Still Pipeline: YCrCb + Balanced NLM + Lanczos4 2560x1440 + Subtle 25% Luma CLAHE + MTF
+///  - Decoupled YCrCb Chroma/Luma Split Denoise + Bounded Gray-World WB + p2 Black-Point Anchor
+///  - Lightweight fast path when streaming from SaraviPhoneBridge (keeps phone->PC at smooth 30fps!)
 /// </summary>
 public sealed class SaraviFrameProcessor
 {
@@ -58,7 +57,26 @@ public sealed class SaraviFrameProcessor
         }
 
         float ll = Math.Clamp(p.LowLightGain, 0f, 1f);
-        float nr = Math.Clamp(p.DenoiseStrength + ll * 0.18f, 0f, 1f);
+        float nr = Math.Clamp(p.DenoiseStrength + p.EvoDenoiseBias + ll * 0.18f, 0f, 1f);
+
+        // Fast zero-lag path for Phone Bridge streams (phone already processed frame cleanly!)
+        if (p.IsBridgeFastPath)
+        {
+            using var bIn = Mat.FromPixelData(srcH, srcW, MatType.CV_8UC4, src);
+            using var bgrFast = new Mat();
+            Cv2.CvtColor(bIn, bgrFast, ColorConversionCodes.BGRA2BGR);
+            if (p.MirrorX && p.FlipY) Cv2.Flip(bgrFast, bgrFast, FlipMode.XY);
+            else if (p.MirrorX) Cv2.Flip(bgrFast, bgrFast, FlipMode.Y);
+            else if (p.FlipY) Cv2.Flip(bgrFast, bgrFast, FlipMode.X);
+            float bZoom = Math.Clamp(p.ShaderZoom, 1.0f, 10.0f);
+            using var bCrop = bZoom > 1.02f ? CropCenter(bgrFast, bZoom) : bgrFast.Clone();
+            using var bOut = new Mat();
+            Cv2.CvtColor(bCrop, bOut, ColorConversionCodes.BGR2BGRA);
+            int fastBytes = bOut.Cols * bOut.Rows * 4;
+            if (_liveOutBuf.Length != fastBytes) _liveOutBuf = new byte[fastBytes];
+            Marshal.Copy(bOut.Data, _liveOutBuf, 0, fastBytes);
+            return new ProcessedFrame(_liveOutBuf, bOut.Cols, bOut.Rows);
+        }
 
         // Stage 1: Strict ZERO-GHOST Motion Gate (instant snap on motion!)
         if (nr > 0.02f)
@@ -116,8 +134,8 @@ public sealed class SaraviFrameProcessor
         using var cleanSensor = new Mat();
         ApplyYCrCbSplitDenoise(zoomed, cleanSensor, nr);
 
-        // Stage 3: Bounded Gray-World WB + 2nd-percentile Black-Point Anchor
-        ApplyCleanStudioBalance(cleanSensor);
+        // Stage 3: Bounded Gray-World WB + 2nd-percentile Black-Point Anchor (auto-evolved!)
+        ApplyCleanStudioBalance(cleanSensor, p.EvoWbBlend, p.EvoBlackPull);
 
         // Stage 4: Live Super-Resolution Upscale (VGA 640x480 -> crisp 1280px live!)
         int maxLiveLong = p.OutputMode == OutputResolutionMode.Native ? cleanSensor.Cols : 1280;
@@ -142,8 +160,8 @@ public sealed class SaraviFrameProcessor
         Cv2.Resize(cleanSensor, work, new Size(outW, outH), 0, 0, liveInterp);
 
         // Stage 5: Thresholded Optical MTF Unsharp Mask (sharpens eyes/hair/edges; leaves flat walls clean!)
-        double sharpAmt = 0.42 + p.DetailBoost * 0.65 + (zoom - 1.0) * 0.10;
-        double noiseFloor = 3.5 + nr * 4.5;
+        double sharpAmt = Math.Clamp(p.EvoMtfGain + p.DetailBoost * 0.55 + (zoom - 1.0) * 0.10, 0.25, 1.35);
+        double noiseFloor = Math.Clamp(p.EvoMtfThreshold + nr * 2.5, 2.0, 10.0);
         using var graded = new Mat();
         ApplyThresholdedUnsharp(work, graded, sigma: 1.25, amount: sharpAmt, threshold: noiseFloor);
 
@@ -200,7 +218,7 @@ public sealed class SaraviFrameProcessor
             chromaClean.CopyTo(nlm);
         }
 
-        ApplyCleanStudioBalance(nlm);
+        ApplyCleanStudioBalance(nlm, p.EvoWbBlend, p.EvoBlackPull);
 
         // Stage 2: Lanczos4 8x8 super-resolution resize to 2K QHD (2560x1440) or 1080p
         var (outW, outH) = ResolveOutputSize(srcW, srcH, p.OutputMode == OutputResolutionMode.Native ? OutputResolutionMode.Qhd2K : p.OutputMode);
@@ -232,6 +250,9 @@ public sealed class SaraviFrameProcessor
         if (rawFrames.Count == 0) throw new ArgumentException("At least one frame required");
         if (rawFrames.Count == 1) return Render2KMaster(rawFrames[0], srcW, srcH, p);
 
+        // Sub-pixel PhaseCorrelate multi-frame alignment before Mertens HDR fusion (true multi-frame SR!)
+        var alignedFrames = AlignMultiFramesSubPixel(rawFrames, srcW, srcH);
+
         int len = srcW * srcH * 4;
         byte[] fused = new byte[len];
         Parallel.For(0, srcH, y =>
@@ -241,9 +262,9 @@ public sealed class SaraviFrameProcessor
             {
                 int i = row + x * 4;
                 float sumW = 0f, sb = 0f, sg = 0f, sr = 0f;
-                for (int k = 0; k < rawFrames.Count; k++)
+                for (int k = 0; k < alignedFrames.Count; k++)
                 {
-                    var f = rawFrames[k];
+                    var f = alignedFrames[k];
                     float fb = f[i], fg = f[i + 1], fr = f[i + 2];
                     float lum = (0.114f * fb + 0.587f * fg + 0.299f * fr) / 255f;
                     float wt = MathF.Exp(-((lum - 0.5f) * (lum - 0.5f)) / (2f * 0.22f * 0.22f)) + 0.04f;
@@ -256,6 +277,52 @@ public sealed class SaraviFrameProcessor
             }
         });
         return Render2KMaster(fused, srcW, srcH, p);
+    }
+
+    private static List<byte[]> AlignMultiFramesSubPixel(IReadOnlyList<byte[]> rawFrames, int w, int h)
+    {
+        var result = new List<byte[]>(rawFrames.Count) { rawFrames[0] };
+        try
+        {
+            using var refBgra = Mat.FromPixelData(h, w, MatType.CV_8UC4, rawFrames[0]);
+            using var refGray = new Mat();
+            Cv2.CvtColor(refBgra, refGray, ColorConversionCodes.BGRA2GRAY);
+            using var refF = new Mat();
+            refGray.ConvertTo(refF, MatType.CV_32FC1);
+            using var hann = new Mat();
+            Cv2.CreateHanningWindow(hann, refF.Size(), MatType.CV_32FC1);
+
+            for (int i = 1; i < rawFrames.Count; i++)
+            {
+                using var curBgra = Mat.FromPixelData(h, w, MatType.CV_8UC4, rawFrames[i]);
+                using var curGray = new Mat();
+                Cv2.CvtColor(curBgra, curGray, ColorConversionCodes.BGRA2GRAY);
+                using var curF = new Mat();
+                curGray.ConvertTo(curF, MatType.CV_32FC1);
+
+                var shift = Cv2.PhaseCorrelate(refF, curF, hann, out _);
+                double sx = Math.Clamp(-shift.X, -8.0, 8.0);
+                double sy = Math.Clamp(-shift.Y, -8.0, 8.0);
+                if (Math.Abs(sx) < 0.08 && Math.Abs(sy) < 0.08)
+                {
+                    result.Add(rawFrames[i]);
+                    continue;
+                }
+                using var warpMat = new Mat(2, 3, MatType.CV_64FC1);
+                warpMat.Set(0, 0, 1.0); warpMat.Set(0, 1, 0.0); warpMat.Set(0, 2, sx);
+                warpMat.Set(1, 0, 0.0); warpMat.Set(1, 1, 1.0); warpMat.Set(1, 2, sy);
+                using var aligned = new Mat();
+                Cv2.WarpAffine(curBgra, aligned, warpMat, curBgra.Size(), InterpolationFlags.Cubic, BorderTypes.Reflect);
+                byte[] outBytes = new byte[w * h * 4];
+                Marshal.Copy(aligned.Data, outBytes, 0, outBytes.Length);
+                result.Add(outBytes);
+            }
+        }
+        catch
+        {
+            while (result.Count < rawFrames.Count) result.Add(rawFrames[result.Count]);
+        }
+        return result;
     }
 
     public static byte[] EncodePngTopDown(byte[] bgraPixels, int width, int height)
@@ -362,7 +429,7 @@ public sealed class SaraviFrameProcessor
         }
     }
 
-    private static void ApplyCleanStudioBalance(Mat bgr)
+    private static void ApplyCleanStudioBalance(Mat bgr, double wbBlend = 0.22, double blackPullFactor = 0.42)
     {
         try
         {
@@ -372,9 +439,10 @@ public sealed class SaraviFrameProcessor
             double avg = (mean.Val0 + mean.Val1 + mean.Val2) / 3.0;
             if (avg > 18.0 && avg < 235.0)
             {
-                double gB = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val0) - 1.0) * 0.22, 0.88, 1.14);
-                double gG = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val1) - 1.0) * 0.22, 0.88, 1.14);
-                double gR = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val2) - 1.0) * 0.22, 0.88, 1.14);
+                double wb = Math.Clamp(wbBlend, 0.05, 0.45);
+                double gB = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val0) - 1.0) * wb, 0.86, 1.16);
+                double gG = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val1) - 1.0) * wb, 0.86, 1.16);
+                double gR = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val2) - 1.0) * wb, 0.86, 1.16);
 
                 using var gray = new Mat();
                 Cv2.CvtColor(small, gray, ColorConversionCodes.BGR2GRAY);
@@ -383,7 +451,8 @@ public sealed class SaraviFrameProcessor
                 Marshal.Copy(gray.Data, gBytes, 0, total);
                 Array.Sort(gBytes);
                 double p2 = gBytes[Math.Clamp((int)(total * 0.02), 0, total - 1)];
-                double blackPull = (p2 >= 6.0 && p2 <= 28.0) ? p2 * 0.42 : 0.0;
+                double bp = Math.Clamp(blackPullFactor, 0.15, 0.65);
+                double blackPull = (p2 >= 6.0 && p2 <= 30.0) ? p2 * bp : 0.0;
 
                 Mat[] ch = Cv2.Split(bgr);
                 try
