@@ -298,7 +298,9 @@ public sealed class SaraviFrameProcessor
 
             if (_prevGrayFloat != null && _prevGrayFloat.Size() == grayF.Size())
             {
-                var shift = Cv2.PhaseCorrelate(_prevGrayFloat, grayF);
+                using var hann = new Mat();
+                Cv2.CreateHanningWindow(hann, grayF.Size(), MatType.CV_32FC1);
+                var shift = Cv2.PhaseCorrelate(_prevGrayFloat, grayF, hann, out _);
                 double scaleX = bgr.Cols / 160.0;
                 double scaleY = bgr.Rows / 90.0;
                 _eisX = Math.Clamp(_eisX * 0.72 - shift.X * scaleX * 0.35, -bgr.Cols * 0.04, bgr.Cols * 0.04);
