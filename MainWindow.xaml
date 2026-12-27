@@ -1,23 +1,24 @@
 <Window x:Class="SaraviWindows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Saravi Camera 2K Studio (ساروی)"
+        Title="Saravi Camera 2K Studio v2.0 (Canon R5 II • 18-55 IS STM)"
         Icon="Assets/saravi.ico"
-        Width="1280" Height="820"
-        MinWidth="960" MinHeight="640"
+        Width="1320" Height="840"
+        MinWidth="980" MinHeight="660"
         Background="{StaticResource ObsidianBg}"
         WindowStartupLocation="CenterScreen">
 
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="340"/>
+            <ColumnDefinition Width="356"/>
         </Grid.ColumnDefinitions>
 
         <!-- Main Viewfinder Area -->
         <Grid Grid.Column="0" Background="#FF000000" Margin="12">
             <Image x:Name="PreviewImage"
                    Stretch="Uniform"
+                   RenderOptions.BitmapScalingMode="HighQuality"
                    MouseLeftButtonUp="PreviewImage_MouseLeftButtonUp"
                    Cursor="Cross"/>
 
@@ -37,16 +38,38 @@
                     HorizontalAlignment="Center"
                     Margin="0,12,0,0">
                 <TextBlock x:Name="StatusText"
-                           Text="SARAVI 2K STUDIO • READY"
+                           Text="SARAVI v2.0 • CANON 18-55 IS STM • READY"
                            Foreground="{StaticResource TextPrimary}"
                            FontWeight="Bold"
                            FontSize="12"/>
             </Border>
 
-            <!-- Bottom Shutter + Zoom Pills -->
+            <!-- Bottom-Left Corner Gallery Thumbnail Button -->
+            <Button x:Name="BtnGallery"
+                    Width="70" Height="70"
+                    VerticalAlignment="Bottom"
+                    HorizontalAlignment="Left"
+                    Margin="16,0,0,16"
+                    Padding="2"
+                    Background="#AA121822"
+                    BorderBrush="{StaticResource GlassBorder}"
+                    BorderThickness="1"
+                    Cursor="Hand"
+                    ToolTip="Open Saravi Gallery (Photos &amp; Videos)"
+                    Click="BtnGallery_Click">
+                <Grid>
+                    <Image x:Name="GalleryThumb" Stretch="UniformToFill" Width="62" Height="62"/>
+                    <TextBlock x:Name="GalleryEmptyBadge" Text="GALLERY" FontSize="9" FontWeight="Bold" Foreground="{StaticResource SaraviAmber}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Border x:Name="GalleryVideoBadge" Background="#BB000000" CornerRadius="8" Padding="4,1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="2" Visibility="Collapsed">
+                        <TextBlock Text="▶" FontSize="10" Foreground="{StaticResource SaraviAmber}"/>
+                    </Border>
+                </Grid>
+            </Button>
+
+            <!-- Bottom Shutter + Canon EF-S 18-55mm IS STM Barrel Pills -->
             <StackPanel VerticalAlignment="Bottom"
                         HorizontalAlignment="Center"
-                        Margin="0,0,0,18"
+                        Margin="0,0,0,16"
                         Orientation="Vertical">
                 <Border Background="{StaticResource GlassBg}"
                         BorderBrush="{StaticResource GlassBorder}"
@@ -54,38 +77,53 @@
                         CornerRadius="18"
                         Padding="8,4"
                         HorizontalAlignment="Center"
-                        Margin="0,0,0,10">
+                        Margin="0,0,0,8">
                     <StackPanel Orientation="Horizontal">
-                        <Button Content="1x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="1"/>
-                        <Button Content="2x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="2"/>
-                        <Button Content="5x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="5"/>
-                        <Button Content="8x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="8"/>
-                        <Button Content="10x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="10"/>
+                        <Button Content="18mm" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="1.0"/>
+                        <Button Content="24mm" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="1.33"/>
+                        <Button Content="35mm" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="1.94"/>
+                        <Button Content="55mm" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="3.05"/>
+                        <Button Content="5x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="5.0"/>
+                        <Button Content="8x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="8.0"/>
+                        <Button Content="10x" Style="{StaticResource GlassButton}" Margin="2,0" Click="ZoomPill_Click" Tag="10.0"/>
                     </StackPanel>
                 </Border>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <Button x:Name="BtnSnap"
-                            Content="CAPTURE 2K PNG"
+                            Content="CAPTURE 2K"
                             Style="{StaticResource GlassButton}"
                             Background="#FF1B2432"
                             Foreground="{StaticResource SaraviAmber}"
-                            Padding="22,10"
-                            Margin="0,0,10,0"
+                            Padding="18,10"
+                            Margin="0,0,6,0"
                             Click="BtnSnap_Click"/>
                     <Button x:Name="BtnRecord"
                             Content="REC 2K MP4"
                             Style="{StaticResource GlassButton}"
                             Background="#FF421515"
                             Foreground="{StaticResource SaraviRed}"
-                            Padding="22,10"
-                            Margin="0,0,10,0"
+                            Padding="18,10"
+                            Margin="0,0,6,0"
                             Click="BtnRecord_Click"/>
                     <Button x:Name="BtnMirror"
-                            Content="MIRROR"
+                            Content="⇄ MIR"
                             Style="{StaticResource GlassButton}"
-                            Padding="16,10"
+                            Padding="12,10"
+                            Margin="0,0,4,0"
                             Click="BtnMirror_Click"/>
+                    <Button x:Name="BtnFlipV"
+                            Content="⇅ FLIP"
+                            Style="{StaticResource GlassButton}"
+                            Padding="12,10"
+                            Margin="0,0,4,0"
+                            Click="BtnFlipV_Click"/>
+                    <Button x:Name="BtnFpsMode"
+                            Content="60 FPS"
+                            Style="{StaticResource GlassButton}"
+                            Foreground="{StaticResource SaraviTeal}"
+                            Padding="12,10"
+                            Click="BtnFpsMode_Click"/>
                 </StackPanel>
             </StackPanel>
         </Grid>
@@ -93,20 +131,21 @@
         <!-- Right Pro Control Deck -->
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Background="#FF0B0F17" Padding="14">
             <StackPanel>
-                <TextBlock Text="SARAVI 2K STUDIO" Foreground="{StaticResource SaraviAmber}" FontSize="15" FontWeight="Bold" Margin="0,0,0,2"/>
-                <TextBlock Text="Temporal + Bilateral Denoise • HP 640 2K Ready" Foreground="{StaticResource SaraviTeal}" FontSize="10" Margin="0,0,0,12"/>
+                <TextBlock Text="SARAVI v2.0 STUDIO" Foreground="{StaticResource SaraviAmber}" FontSize="15" FontWeight="Bold" Margin="0,0,0,2"/>
+                <TextBlock Text="Canon EOS R5 II • EF-S 18-55mm IS STM • Zero-Ghost" Foreground="{StaticResource SaraviTeal}" FontSize="10" Margin="0,0,0,12"/>
 
-                <!-- Camera Source & Max Resolution Format -->
+                <!-- Camera Source & Format -->
                 <TextBlock Text="CAMERA DEVICE" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
                 <ComboBox x:Name="DeviceCombo" SelectionChanged="DeviceCombo_SelectionChanged" Margin="0,0,0,8"/>
                 <TextBlock Text="SENSOR INPUT FORMAT" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
                 <ComboBox x:Name="FormatCombo" SelectionChanged="FormatCombo_SelectionChanged" Margin="0,0,0,8"/>
-                <TextBlock Text="OUTPUT RESOLUTION (UPSCALE)" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
+                <TextBlock Text="MASTER CAPTURE RESOLUTION" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
                 <ComboBox x:Name="OutputResCombo" SelectionChanged="OutputResCombo_SelectionChanged" Margin="0,0,0,10"/>
 
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                    <Button Content="REFRESH" Style="{StaticResource GlassButton}" Click="BtnRefresh_Click" Margin="0,0,8,0"/>
-                    <Button Content="HW PROBE" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviTeal}" Click="BtnProbe_Click"/>
+                    <Button Content="REFRESH" Style="{StaticResource GlassButton}" Click="BtnRefresh_Click" Margin="0,0,6,0"/>
+                    <Button Content="HW PROBE" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviTeal}" Click="BtnProbe_Click" Margin="0,0,6,0"/>
+                    <Button x:Name="BtnAntiFlicker" Content="50Hz" Style="{StaticResource GlassButton}" Click="BtnAntiFlicker_Click"/>
                 </StackPanel>
 
                 <!-- Galaxy A07 Phone Bridge -->
@@ -114,25 +153,33 @@
                 <TextBox x:Name="BridgeUrlBox" Text="http://127.0.0.1:8765/stream" Background="#FF141A26" Foreground="White" BorderBrush="{StaticResource GlassBorder}" Padding="6" Margin="0,0,0,6"/>
                 <Button x:Name="BtnBridge" Content="CONNECT PHONE STREAM" Style="{StaticResource GlassButton}" Click="BtnBridge_Click" Margin="0,0,0,14"/>
 
-                <!-- Noise Reduction & 2K Detail Boost -->
-                <TextBlock x:Name="DenoiseLabel" Text="NOISE REDUCTION: 75%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
-                <Slider x:Name="DenoiseSlider" Minimum="0" Maximum="100" Value="75" ValueChanged="DenoiseSlider_ValueChanged" Margin="0,2,0,8"/>
+                <!-- Optical Clarity & Zero-Ghost Denoise -->
+                <TextBlock x:Name="DenoiseLabel" Text="CHROMA + LUMA DENOISE: 65%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
+                <Slider x:Name="DenoiseSlider" Minimum="0" Maximum="100" Value="65" ValueChanged="DenoiseSlider_ValueChanged" Margin="0,2,0,8"/>
 
-                <TextBlock x:Name="DetailLabel" Text="2K DETAIL / CLARITY: 45%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
-                <Slider x:Name="DetailSlider" Minimum="0" Maximum="100" Value="45" ValueChanged="DetailSlider_ValueChanged" Margin="0,2,0,6"/>
+                <TextBlock x:Name="DetailLabel" Text="OPTICAL MTF / CLARITY: 55%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
+                <Slider x:Name="DetailSlider" Minimum="0" Maximum="100" Value="55" ValueChanged="DetailSlider_ValueChanged" Margin="0,2,0,6"/>
 
-                <CheckBox x:Name="AutoLiftCheck" Content="Auto Low-Light Studio Lift" IsChecked="True" Foreground="White" Checked="AutoLiftCheck_Changed" Unchecked="AutoLiftCheck_Changed" Margin="0,0,0,4"/>
+                <CheckBox x:Name="AutoLiftCheck" Content="Adaptive Dynamic Range Lift" IsChecked="True" Foreground="White" Checked="AutoLiftCheck_Changed" Unchecked="AutoLiftCheck_Changed" Margin="0,0,0,4"/>
                 <CheckBox x:Name="ShutterSoundCheck" Content="Shutter Sound" IsChecked="True" Foreground="White" Margin="0,0,0,12"/>
 
-                <!-- Hybrid Zoom & Cinematic Aperture -->
-                <TextBlock x:Name="ZoomLabel" Text="HYBRID ZOOM: 1.0x" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold"/>
+                <!-- Canon 18-55mm Zoom & DSLR Dual-Plane Focus Pull -->
+                <TextBlock x:Name="ZoomLabel" Text="FOCAL LENGTH: 18mm (1.0x)" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold"/>
                 <Slider x:Name="ZoomSlider" Minimum="1" Maximum="10" Value="1" TickFrequency="0.1" ValueChanged="ZoomSlider_ValueChanged" Margin="0,2,0,8"/>
 
-                <TextBlock x:Name="BokehLabel" Text="CINEMATIC BLUR: OFF" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold"/>
+                <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="BtnFocusPlane" Content="FOCUS: AF" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviAmber}" Click="BtnFocusPlane_Click" DockPanel.Dock="Right" Padding="10,4"/>
+                    <TextBlock Text="DSLR FOCUS PLANE" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
+                </DockPanel>
+
+                <TextBlock x:Name="FocusDistLabel" Text="FOCUS DIST: 0.80m" Foreground="{StaticResource SaraviTeal}" FontSize="11"/>
+                <Slider x:Name="FocusDistSlider" Minimum="0" Maximum="100" Value="35" ValueChanged="FocusDistSlider_ValueChanged" Margin="0,2,0,8"/>
+
+                <TextBlock x:Name="BokehLabel" Text="APERTURE / BOKEH: OFF" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold"/>
                 <Slider x:Name="BokehSlider" Minimum="0" Maximum="1" Value="0" ValueChanged="BokehSlider_ValueChanged" Margin="0,2,0,12"/>
 
                 <!-- Photographic Styles -->
-                <TextBlock Text="PHOTOGRAPHIC STYLES" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
+                <TextBlock Text="CANON R5 II &amp; STYLES" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
                 <ComboBox x:Name="StyleCombo" SelectionChanged="StyleCombo_SelectionChanged" Margin="0,0,0,8"/>
 
                 <TextBlock x:Name="ToneLabel" Text="TONE: 0.00" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
@@ -147,7 +194,7 @@
                 <CheckBox x:Name="AutoExpCheck" Content="Auto Exposure" IsChecked="True" Foreground="White" Checked="AutoExpCheck_Changed" Unchecked="AutoExpCheck_Changed" Margin="0,0,0,4"/>
                 <Slider x:Name="ExpSlider" Minimum="-10" Maximum="0" Value="-4" ValueChanged="ExpSlider_ValueChanged" Margin="0,0,0,8"/>
 
-                <CheckBox x:Name="AutoFocusCheck" Content="Auto Focus" IsChecked="True" Foreground="White" Checked="AutoFocusCheck_Changed" Unchecked="AutoFocusCheck_Changed" Margin="0,0,0,4"/>
+                <CheckBox x:Name="AutoFocusCheck" Content="Auto Focus (HW)" IsChecked="True" Foreground="White" Checked="AutoFocusCheck_Changed" Unchecked="AutoFocusCheck_Changed" Margin="0,0,0,4"/>
                 <Slider x:Name="FocusSlider" Minimum="0" Maximum="100" Value="25" ValueChanged="FocusSlider_ValueChanged" Margin="0,0,0,8"/>
 
                 <CheckBox x:Name="AutoWbCheck" Content="Auto White Balance" IsChecked="True" Foreground="White" Checked="AutoWbCheck_Changed" Unchecked="AutoWbCheck_Changed" Margin="0,0,0,4"/>

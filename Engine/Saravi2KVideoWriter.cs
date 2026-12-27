@@ -12,8 +12,10 @@ using Windows.Storage;
 namespace SaraviWindows.Engine;
 
 /// <summary>
-/// Records Saravi's PROCESSED 2K (2560x1440) denoised/styled/zoomed BGRA frames directly to H.264 MP4
-/// using WinRT MediaStreamSource + MediaTranscoder (works even on an HP ProBook 640 720p webcam!).
+/// 2K QHD / 60fps MP4 encoder using WinRT MediaStreamSource + MediaTranscoder:
+///  - Supports 30fps or 60fps up to 40 Mbps
+///  - Synthesizes 50/50 temporal mid-frame interpolation automatically when camera delivers ~30fps
+///  - Atomic .tmp -> final file rename on finalize so power loss never corrupts Videos\Saravi
 /// </summary>
 public sealed class Saravi2KVideoWriter : IDisposable
 {
@@ -21,23 +23,29 @@ public sealed class Saravi2KVideoWriter : IDisposable
     private readonly int _height;
     private readonly uint _fps;
     private readonly uint _bitrate;
+    private readonly bool _interpolateTo60;
 
-    private readonly BlockingCollection<byte[]> _queue = new(boundedCapacity: 6);
+    private readonly BlockingCollection<byte[]> _queue = new(boundedCapacity: 10);
     private readonly CancellationTokenSource _cts = new();
-    private StorageFile? _outFile;
+    private StorageFile? _tmpFile;
+    private string _tmpPath = string.Empty;
+    private string _finalPath = string.Empty;
+    private byte[]? _prevSubmitted;
     private Task? _transcodeTask;
     private long _frameIndex;
     private volatile bool _stopped;
 
-    public string OutputPath { get; private set; } = string.Empty;
+    public string OutputPath => _finalPath;
+    public uint TargetFps => _fps;
     public bool IsRecording => !_stopped;
 
-    public Saravi2KVideoWriter(int width, int height, uint fps = 24, uint bitrate = 32_000_000u)
+    public Saravi2KVideoWriter(int width, int height, uint fps = 60, uint bitrate = 40_000_000u, bool interpolateFrom30 = false)
     {
         _width = (width & 1) == 0 ? width : width + 1;
         _height = (height & 1) == 0 ? height : height + 1;
-        _fps = Math.Clamp(fps, 10u, 30u);
+        _fps = fps >= 50u ? 60u : Math.Clamp(fps, 15u, 30u);
         _bitrate = bitrate;
+        _interpolateTo60 = interpolateFrom30 && _fps == 60u;
     }
 
     public async Task<string> StartAsync()
@@ -45,9 +53,10 @@ public sealed class Saravi2KVideoWriter : IDisposable
         string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Saravi");
         Directory.CreateDirectory(dir);
         var folder = await StorageFolder.GetFolderFromPathAsync(dir);
-        string name = $"SARAVI_WIN_2K_{DateTime.Now:yyyyMMdd_HHmmss}.mp4";
-        _outFile = await folder.CreateFileAsync(name, CreationCollisionOption.GenerateUniqueName);
-        OutputPath = _outFile.Path;
+        string finalName = $"SARAVI_WIN_2K_{_fps}FPS_{DateTime.Now:yyyyMMdd_HHmmss}.mp4";
+        _finalPath = Path.Combine(dir, finalName);
+        _tmpFile = await folder.CreateFileAsync(finalName + ".tmp", CreationCollisionOption.GenerateUniqueName);
+        _tmpPath = _tmpFile.Path;
 
         var props = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, (uint)_width, (uint)_height);
         props.FrameRate.Numerator = _fps;
@@ -68,27 +77,46 @@ public sealed class Saravi2KVideoWriter : IDisposable
         targetProfile.Video.FrameRate.Numerator = _fps;
         targetProfile.Video.FrameRate.Denominator = 1;
         targetProfile.Video.Bitrate = _bitrate;
-        targetProfile.Audio = null; // Processed video-only stream; avoids deadlocking on silent audio track
+        targetProfile.Audio = null;
 
         var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = true };
-        var prep = await transcoder.PrepareMediaStreamSourceTranscodeAsync(mss, await _outFile.OpenAsync(FileAccessMode.ReadWrite), targetProfile);
+        var prep = await transcoder.PrepareMediaStreamSourceTranscodeAsync(mss, await _tmpFile.OpenAsync(FileAccessMode.ReadWrite), targetProfile);
         if (!prep.CanTranscode)
         {
             throw new InvalidOperationException($"2K transcoder unavailable: {prep.FailureReason}");
         }
 
         _transcodeTask = prep.TranscodeAsync().AsTask(_cts.Token);
-        return OutputPath;
+        return _finalPath;
     }
 
     public void SubmitFrame(byte[] bgraPixels, int width, int height)
     {
         if (_stopped || width != _width || height != _height) return;
-        // Copy only if queue has room so recording never stalls live camera preview
+        int expected = _width * _height * 4;
+        if (bgraPixels.Length < expected) return;
+
+        if (_interpolateTo60 && _prevSubmitted != null && _queue.Count < _queue.BoundedCapacity - 1)
+        {
+            byte[] mid = new byte[expected];
+            byte[] prev = _prevSubmitted;
+            Parallel.For(0, _height, y =>
+            {
+                int row = y * _width * 4;
+                int end = row + _width * 4;
+                for (int i = row; i < end; i++)
+                {
+                    mid[i] = (byte)((prev[i] + bgraPixels[i]) >> 1);
+                }
+            });
+            _queue.TryAdd(mid);
+        }
+
         if (_queue.Count < _queue.BoundedCapacity)
         {
-            byte[] copy = new byte[bgraPixels.Length];
-            Buffer.BlockCopy(bgraPixels, 0, copy, 0, bgraPixels.Length);
+            byte[] copy = new byte[expected];
+            Buffer.BlockCopy(bgraPixels, 0, copy, 0, expected);
+            _prevSubmitted = copy;
             _queue.TryAdd(copy);
         }
     }
@@ -107,7 +135,7 @@ public sealed class Saravi2KVideoWriter : IDisposable
                     _frameIndex++;
                     var sample = MediaStreamSample.CreateFromBuffer(frameBytes.AsBuffer(), ts);
                     sample.Duration = dur;
-                    sample.KeyFrame = true;
+                    sample.KeyFrame = (_frameIndex % _fps == 1);
                     req.Sample = sample;
                     return;
                 }
@@ -127,23 +155,37 @@ public sealed class Saravi2KVideoWriter : IDisposable
 
     public async Task<string?> StopAsync()
     {
-        if (_stopped) return OutputPath;
+        if (_stopped) return _finalPath;
         _stopped = true;
         _queue.CompleteAdding();
         try
         {
             if (_transcodeTask != null)
             {
-                var finished = await Task.WhenAny(_transcodeTask, Task.Delay(4000));
+                var finished = await Task.WhenAny(_transcodeTask, Task.Delay(5000));
                 if (finished != _transcodeTask) _cts.Cancel();
                 else await _transcodeTask;
             }
         }
         catch
         {
-            // Swallow cancellation cleanly
         }
-        return _frameIndex > 0 ? OutputPath : null;
+
+        if (_frameIndex > 0 && !string.IsNullOrEmpty(_tmpPath) && File.Exists(_tmpPath))
+        {
+            try
+            {
+                File.Move(_tmpPath, _finalPath, overwrite: true);
+                return _finalPath;
+            }
+            catch
+            {
+                return _tmpPath;
+            }
+        }
+
+        try { if (File.Exists(_tmpPath)) File.Delete(_tmpPath); } catch { }
+        return null;
     }
 
     public void Dispose()

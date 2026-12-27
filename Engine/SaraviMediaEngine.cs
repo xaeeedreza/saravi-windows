@@ -16,9 +16,10 @@ using Windows.Storage;
 namespace SaraviWindows.Engine;
 
 /// <summary>
-/// Root Windows camera engine built directly over Windows.Media.Capture.MediaCapture
-/// + VideoDeviceController so Saravi bypasses locked Windows Camera defaults
-/// and unlocks every UVC resolution, frame rate, exposure, focus, white balance, and zoom range.
+/// Root Windows camera engine built over Windows.Media.Capture.MediaCapture + VideoDeviceController:
+///  - Prefers 60fps UVC formats automatically when exposed by hardware
+///  - Exposes Powerline Frequency anti-flicker (50Hz/60Hz) and Backlight Compensation
+///  - Reusable pixel copy buffer eliminating GC stutter on dual-core notebooks
 /// </summary>
 public sealed class SaraviMediaEngine : IAsyncDisposable
 {
@@ -27,6 +28,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
 
     private MediaCapture? _capture;
     private MediaFrameReader? _reader;
+    private byte[] _copyBuffer = Array.Empty<byte>();
     private bool _isRecording;
     private StorageFile? _activeRecordFile;
 
@@ -48,7 +50,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         return list;
     }
 
-    public async Task<List<CameraFormatOption>> OpenDeviceAsync(CameraDeviceOption device)
+    public async Task<List<CameraFormatOption>> OpenDeviceAsync(CameraDeviceOption device, bool prefer60Fps = true)
     {
         await CloseAsync();
         ActiveDevice = device;
@@ -92,7 +94,8 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
             })
             .GroupBy(f => f.Label)
             .Select(g => g.First())
-            .OrderByDescending(f => f.PixelScore)
+            .OrderByDescending(f => prefer60Fps && f.Fps >= 50.0 ? 1 : 0)
+            .ThenByDescending(f => f.PixelScore)
             .ToList();
 
         if (formats.Count > 0)
@@ -108,7 +111,8 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         if (_capture == null) return;
         if (_reader != null)
         {
-            await _reader.StopAsync();
+            _reader.FrameArrived -= HandleFrameArrived;
+            try { await _reader.StopAsync(); } catch { }
             _reader.Dispose();
             _reader = null;
         }
@@ -148,9 +152,10 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
             }
             int w = bgra.PixelWidth;
             int h = bgra.PixelHeight;
-            byte[] pixels = new byte[w * h * 4];
-            bgra.CopyToBuffer(pixels.AsBuffer());
-            OnFrameReady?.Invoke(pixels, w, h);
+            int need = w * h * 4;
+            if (_copyBuffer.Length != need) _copyBuffer = new byte[need];
+            bgra.CopyToBuffer(_copyBuffer.AsBuffer());
+            OnFrameReady?.Invoke(_copyBuffer, w, h);
         }
         catch
         {
@@ -177,6 +182,36 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         {
             float clamped = (float)Math.Clamp(zoom, z.Min, z.Max);
             z.Value = clamped;
+        }
+    }
+
+    public void TrySetPowerlineFrequency(bool fiftyHz)
+    {
+        try
+        {
+            var vdc = _capture?.VideoDeviceController;
+            if (vdc != null)
+            {
+                vdc.TrySetPowerlineFrequency(fiftyHz ? PowerlineFrequency.FiftyHertz : PowerlineFrequency.SixtyHertz);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    public void TrySetBacklightCompensation(bool enable)
+    {
+        try
+        {
+            var blc = _capture?.VideoDeviceController?.BacklightCompensation;
+            if (blc != null && blc.Capabilities.Supported)
+            {
+                blc.TrySetValue(enable ? blc.Capabilities.Max : blc.Capabilities.Min);
+            }
+        }
+        catch
+        {
         }
     }
 
@@ -244,13 +279,13 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         {
             profile.Video.Width = 2560;
             profile.Video.Height = 1440;
-            profile.Video.Bitrate = 35_000_000u;
+            profile.Video.Bitrate = 40_000_000u;
         }
         else if (ActiveFormat != null)
         {
             profile.Video.Width = ActiveFormat.Width;
             profile.Video.Height = ActiveFormat.Height;
-            profile.Video.Bitrate = (ActiveFormat.Width >= 2560) ? 38_000_000u : 28_000_000u;
+            profile.Video.Bitrate = (ActiveFormat.Width >= 2560) ? 40_000_000u : 28_000_000u;
         }
         if (ActiveFormat != null)
         {
@@ -265,7 +300,6 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         }
         catch
         {
-            // Fallback to camera native resolution if driver rejects direct 2K encode profile
             var fallback = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD720p);
             if (ActiveFormat != null)
             {
@@ -294,7 +328,8 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         var sb = new StringBuilder();
         sb.AppendLine($"Device: {ActiveDevice?.Name ?? "None"}");
         sb.AppendLine($"Native Format: {ActiveFormat?.Label ?? "None"}");
-        sb.AppendLine("Pipeline: Temporal+Bilateral Denoise -> 2K Upscale -> CAS -> Styles");
+        sb.AppendLine("Optics: Canon EOS R5 II + EF-S 18-55mm IS STM");
+        sb.AppendLine("Pipeline: Zero-Ghost Gate -> YCbCr Denoise -> Catmull-Rom 2K MTF -> Styles");
         sb.AppendLine("----------------------------------------");
         var vdc = _capture?.VideoDeviceController;
         if (vdc != null)
@@ -304,6 +339,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
             AppendRange(sb, "WhiteBalance", vdc.WhiteBalance);
             AppendRange(sb, "Brightness", vdc.Brightness);
             AppendRange(sb, "Contrast", vdc.Contrast);
+            AppendRange(sb, "BacklightComp", vdc.BacklightCompensation);
             var z = vdc.ZoomControl;
             sb.AppendLine($"ZoomControl: Supported={z.Supported} [{z.Min}..{z.Max}] step={z.Step}");
         }

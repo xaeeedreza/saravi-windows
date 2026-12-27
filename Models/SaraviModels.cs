@@ -11,6 +11,19 @@ public enum OutputResolutionMode
     Native
 }
 
+public enum FocusPlaneMode
+{
+    AutoSubject,
+    NearBgBlur,
+    FarFgBlur
+}
+
+public enum TargetFpsMode
+{
+    Fps30 = 30,
+    Fps60 = 60
+}
+
 public sealed record ResolutionOption(OutputResolutionMode Mode, string Label)
 {
     public static readonly IReadOnlyList<ResolutionOption> All = new[]
@@ -35,35 +48,53 @@ public sealed record StylePreset(
 {
     public static readonly IReadOnlyList<StylePreset> All = new[]
     {
-        new StylePreset("standard", "Standard", 0.00f, 0.00f, 0.00f),
-        new StylePreset("rich",     "Rich",    -0.35f, 0.12f, 0.00f),
-        new StylePreset("vibrant",  "Vibrant",  0.05f, 0.45f, 0.04f),
-        new StylePreset("dramatic", "Dramatic",-0.55f,-0.15f,-0.05f),
-        new StylePreset("warm",     "Gold",     0.08f, 0.22f, 0.35f),
-        new StylePreset("rose",     "Rose",     0.10f, 0.10f,-0.25f),
-        new StylePreset("log",      "Log Flat", 0.30f,-0.55f, 0.00f, IsLogFlat: true),
-        new StylePreset("noir",     "Noir",    -0.40f,-1.00f, 0.00f, IsMono: true)
+        new StylePreset("standard", "Canon R5 II", 0.00f, 0.00f, 0.00f),
+        new StylePreset("rich",     "Rich",       -0.35f, 0.12f, 0.00f),
+        new StylePreset("vibrant",  "Vibrant",     0.05f, 0.45f, 0.04f),
+        new StylePreset("dramatic", "Dramatic",   -0.55f,-0.15f,-0.05f),
+        new StylePreset("warm",     "Gold",        0.08f, 0.22f, 0.35f),
+        new StylePreset("rose",     "Rose",        0.10f, 0.10f,-0.25f),
+        new StylePreset("log",      "C-Log",       0.30f,-0.55f, 0.00f, IsLogFlat: true),
+        new StylePreset("noir",     "Noir",       -0.40f,-1.00f, 0.00f, IsMono: true)
     };
 }
 
 public sealed record RenderParameters(
     OutputResolutionMode OutputMode = OutputResolutionMode.Qhd2K,
     float ShaderZoom = 1.0f,
-    float DenoiseStrength = 0.75f,
-    float DetailBoost = 0.45f,
+    float DenoiseStrength = 0.65f,
+    float DetailBoost = 0.55f,
     bool AutoDynamicRange = true,
     bool MirrorX = false,
+    bool FlipY = false,
     float StyleTone = 0.0f,
     float StyleColor = 0.0f,
     float StyleWarmth = 0.0f,
     bool IsLogFlat = false,
     bool IsMono = false,
     float BokehStrength = 0.0f,
+    FocusPlaneMode FocusPlaneMode = FocusPlaneMode.AutoSubject,
+    float FocusDistance = 0.35f,
     float FocusX = 0.5f,
-    float FocusY = 0.45f
+    float FocusY = 0.45f,
+    float LowLightGain = 0.12f,
+    int FocalLengthMm = 18,
+    long FrameIndex = 0
 );
 
 public readonly record struct ProcessedFrame(byte[] Pixels, int Width, int Height);
+
+public sealed record MediaGalleryItem(
+    string FilePath,
+    string FileName,
+    bool IsVideo,
+    DateTime LastWriteTime,
+    long SizeBytes
+)
+{
+    public string SizeLabel => $"{SizeBytes / (1024.0 * 1024.0):0.1} MB";
+    public string TypeBadge => IsVideo ? "VIDEO" : "PHOTO";
+}
 
 public sealed record CameraFormatOption(
     string Label,

@@ -1,0 +1,45 @@
+<Window x:Class="SaraviWindows.GalleryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Saravi Gallery — Photos &amp; Videos"
+        Icon="Assets/saravi.ico"
+        Width="1040" Height="700"
+        MinWidth="720" MinHeight="480"
+        Background="{StaticResource ObsidianBg}"
+        WindowStartupLocation="CenterOwner">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Grid.Row="0" Background="#FF0E141F" Padding="14,10" BorderBrush="{StaticResource GlassBorder}" BorderThickness="0,0,0,1">
+            <DockPanel>
+                <Button Content="CLOSE" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviAmber}" Click="BtnClose_Click" DockPanel.Dock="Left" Margin="0,0,12,0"/>
+                <TextBlock x:Name="CounterText" Text="0 / 0" Foreground="{StaticResource TextSecondary}" FontWeight="Bold" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                <TextBlock x:Name="InfoText" Text="Saravi Gallery" Foreground="{StaticResource TextPrimary}" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Media Stage -->
+        <Grid Grid.Row="1" Background="#FF000000">
+            <Image x:Name="StageImage" Stretch="Uniform" Visibility="Collapsed"/>
+            <MediaElement x:Name="StageVideo" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform" Visibility="Collapsed" MediaOpened="StageVideo_MediaOpened" MediaEnded="StageVideo_MediaEnded"/>
+            <TextBlock x:Name="EmptyText" Text="No captured photos or videos in Saravi folders yet." Foreground="{StaticResource TextSecondary}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+        </Grid>
+
+        <!-- Footer Controls -->
+        <Border Grid.Row="2" Background="#FF0E141F" Padding="14,10" BorderBrush="{StaticResource GlassBorder}" BorderThickness="0,1,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <Button Content="◀ PREV" Style="{StaticResource GlassButton}" Margin="0,0,8,0" Click="BtnPrev_Click"/>
+                <Button x:Name="BtnPlayPause" Content="PAUSE" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviAmber}" Margin="0,0,8,0" Visibility="Collapsed" Click="BtnPlayPause_Click"/>
+                <Slider x:Name="VideoSeek" Width="220" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed" ValueChanged="VideoSeek_ValueChanged"/>
+                <Button Content="OPEN FOLDER" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviTeal}" Margin="0,0,8,0" Click="BtnOpenFolder_Click"/>
+                <Button Content="DELETE" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviRed}" Margin="0,0,8,0" Click="BtnDelete_Click"/>
+                <Button Content="NEXT ▶" Style="{StaticResource GlassButton}" Click="BtnNext_Click"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
