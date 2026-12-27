@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
@@ -7,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using SaraviWindows.Engine;
 using SaraviWindows.Models;
 
@@ -17,28 +17,38 @@ public partial class MainWindow : Window
     private readonly SaraviMediaEngine _media = new();
     private readonly SaraviFrameProcessor _processor = new();
     private readonly SaraviPhoneBridge _bridge = new();
+    private Saravi2KVideoWriter? _videoWriter;
 
     private WriteableBitmap? _bitmap;
     private byte[]? _lastProcessedFrame;
     private int _lastWidth;
     private int _lastHeight;
     private bool _processingFrame;
+    private long _fpsCounter;
+    private DateTime _fpsWindowStart = DateTime.UtcNow;
+    private int _currentFps;
 
-    private RenderParameters _params = new();
+    private OutputResolutionMode _outputMode = OutputResolutionMode.Qhd2K;
     private float _currentZoom = 1.0f;
-    private bool _mirrorX = false;
-    private float _bokehStrength = 0.0f;
+    private float _denoiseStrength = 0.75f;
+    private float _detailBoost = 0.45f;
+    private bool _autoDynamicRange = true;
+    private bool _mirrorX;
+    private float _bokehStrength;
     private float _focusX = 0.5f;
     private float _focusY = 0.45f;
-    private float _tone = 0f;
-    private float _color = 0f;
-    private float _warmth = 0f;
+    private float _tone;
+    private float _color;
+    private float _warmth;
     private bool _isLogFlat;
     private bool _isMono;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        OutputResCombo.ItemsSource = ResolutionOption.All;
+        OutputResCombo.SelectedIndex = 0;
 
         StyleCombo.ItemsSource = StylePreset.All;
         StyleCombo.DisplayMemberPath = nameof(StylePreset.Label);
@@ -53,6 +63,12 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => await RefreshDevicesAsync();
         Closing += async (_, _) =>
         {
+            if (_videoWriter != null)
+            {
+                await _videoWriter.StopAsync();
+                _videoWriter.Dispose();
+                _videoWriter = null;
+            }
             _bridge.Dispose();
             await _media.DisposeAsync();
         };
@@ -64,14 +80,8 @@ public partial class MainWindow : Window
         {
             var devices = await _media.EnumerateDevicesAsync();
             DeviceCombo.ItemsSource = devices;
-            if (devices.Count > 0)
-            {
-                DeviceCombo.SelectedIndex = 0;
-            }
-            else
-            {
-                StatusText.Text = "No local webcam found — use Phone Bridge stream";
-            }
+            if (devices.Count > 0) DeviceCombo.SelectedIndex = 0;
+            else StatusText.Text = "No local webcam found — use Phone Bridge stream";
         }
         catch (Exception ex)
         {
@@ -90,7 +100,7 @@ public partial class MainWindow : Window
             var formats = await _media.OpenDeviceAsync(dev);
             FormatCombo.ItemsSource = formats;
             if (formats.Count > 0) FormatCombo.SelectedIndex = 0;
-            StatusText.Text = $"SARAVI • {dev.Name} • {formats.Count} formats";
+            StatusText.Text = $"SARAVI 2K • {dev.Name} • {formats.Count} formats";
         }
         catch (Exception ex)
         {
@@ -103,7 +113,15 @@ public partial class MainWindow : Window
         if (FormatCombo.SelectedItem is not CameraFormatOption fmt) return;
         if (_media.ActiveFormat?.Label == fmt.Label) return;
         await _media.ApplyFormatAsync(fmt);
-        StatusText.Text = $"SARAVI • {fmt.Label}";
+        StatusText.Text = $"SARAVI 2K • IN {fmt.Label}";
+    }
+
+    private void OutputResCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (OutputResCombo.SelectedItem is ResolutionOption opt)
+        {
+            _outputMode = opt.Mode;
+        }
     }
 
     private void HandleIncomingFrame(byte[] bgra, int width, int height)
@@ -117,7 +135,11 @@ public partial class MainWindow : Window
             float shaderZoom = (float)Math.Max(1.0, _currentZoom / hwZoom);
 
             var rp = new RenderParameters(
+                OutputMode: _outputMode,
                 ShaderZoom: shaderZoom,
+                DenoiseStrength: _denoiseStrength,
+                DetailBoost: _detailBoost,
+                AutoDynamicRange: _autoDynamicRange,
                 MirrorX: _mirrorX,
                 StyleTone: _tone,
                 StyleColor: _color,
@@ -128,21 +150,41 @@ public partial class MainWindow : Window
                 FocusX: _focusX,
                 FocusY: _focusY
             );
-            _params = rp;
 
-            byte[] processed = _processor.ProcessBgra32(bgra, width, height, rp);
-            _lastProcessedFrame = processed;
-            _lastWidth = width;
-            _lastHeight = height;
-
-            Dispatcher.BeginInvoke(() =>
+            ProcessedFrame pf = _processor.ProcessBgra32(bgra, width, height, rp);
+            int outW = pf.Width;
+            int outH = pf.Height;
+            int len = outW * outH * 4;
+            if (_lastProcessedFrame == null || _lastProcessedFrame.Length != len)
             {
-                if (_bitmap == null || _bitmap.PixelWidth != width || _bitmap.PixelHeight != height)
+                _lastProcessedFrame = new byte[len];
+            }
+            Buffer.BlockCopy(pf.Pixels, 0, _lastProcessedFrame, 0, len);
+            _lastWidth = outW;
+            _lastHeight = outH;
+
+            _videoWriter?.SubmitFrame(_lastProcessedFrame, outW, outH);
+
+            _fpsCounter++;
+            double elapsed = (DateTime.UtcNow - _fpsWindowStart).TotalSeconds;
+            if (elapsed >= 1.0)
+            {
+                _currentFps = (int)Math.Round(_fpsCounter / elapsed);
+                _fpsCounter = 0;
+                _fpsWindowStart = DateTime.UtcNow;
+            }
+
+            byte[] uiBuf = _lastProcessedFrame;
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+            {
+                if (_bitmap == null || _bitmap.PixelWidth != outW || _bitmap.PixelHeight != outH)
                 {
-                    _bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgr32, null);
+                    _bitmap = new WriteableBitmap(outW, outH, 96, 96, PixelFormats.Bgr32, null);
                     PreviewImage.Source = _bitmap;
                 }
-                _bitmap.WritePixels(new Int32Rect(0, 0, width, height), processed, width * 4, 0);
+                _bitmap.WritePixels(new Int32Rect(0, 0, outW, outH), uiBuf, outW * 4, 0);
+                string recTag = _videoWriter != null || _media.IsRecording ? " • REC" : "";
+                StatusText.Text = $"SARAVI • {outW}×{outH} • NR {(int)Math.Round(_denoiseStrength * 100)}% • {_currentFps}fps{recTag}";
             });
         }
         finally
@@ -155,7 +197,7 @@ public partial class MainWindow : Window
 
     private void BtnProbe_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show(_media.BuildProbeReport(), "Saravi Windows Hardware Probe", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(_media.BuildProbeReport(), "Saravi Windows 2K Hardware Probe", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private async void BtnBridge_Click(object sender, RoutedEventArgs e)
@@ -187,6 +229,24 @@ public partial class MainWindow : Window
         _currentZoom = (float)e.NewValue;
         _media.TrySetHardwareZoom(_currentZoom);
         if (ZoomLabel != null) ZoomLabel.Text = $"HYBRID ZOOM: {_currentZoom:0.0}x";
+    }
+
+    private void DenoiseSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        _denoiseStrength = (float)(e.NewValue / 100.0);
+        if (DenoiseLabel != null) DenoiseLabel.Text = $"NOISE REDUCTION: {(int)Math.Round(e.NewValue)}%";
+    }
+
+    private void DetailSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        _detailBoost = (float)(e.NewValue / 100.0);
+        if (DetailLabel != null) DetailLabel.Text = $"2K DETAIL / CLARITY: {(int)Math.Round(e.NewValue)}%";
+    }
+
+    private void AutoLiftCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (AutoLiftCheck == null) return;
+        _autoDynamicRange = AutoLiftCheck.IsChecked == true;
     }
 
     private void BokehSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -236,11 +296,10 @@ public partial class MainWindow : Window
         {
             _focusX = (float)Math.Clamp(pt.X / PreviewImage.ActualWidth, 0.05, 0.95);
             _focusY = (float)Math.Clamp(pt.Y / PreviewImage.ActualHeight, 0.05, 0.95);
-            StatusText.Text = $"FOCUS POINT: ({_focusX:0.00}, {_focusY:0.00})";
         }
     }
 
-    private void BtnSnap_Click(object sender, RoutedEventArgs e)
+    private async void BtnSnap_Click(object sender, RoutedEventArgs e)
     {
         if (_lastProcessedFrame == null || _lastWidth <= 0 || _lastHeight <= 0)
         {
@@ -249,18 +308,25 @@ public partial class MainWindow : Window
         }
         try
         {
+            if (ShutterSoundCheck.IsChecked == true) SaraviSoundEffects.PlayShutterClick();
+            ShutterFlash.Visibility = Visibility.Visible;
+
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Saravi");
             Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, $"SARAVI_WIN_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+            string path = Path.Combine(dir, $"SARAVI_WIN_{_lastWidth}x{_lastHeight}_{DateTime.Now:yyyyMMdd_HHmmss}.png");
             var src = BitmapSource.Create(_lastWidth, _lastHeight, 96, 96, PixelFormats.Bgr32, null, _lastProcessedFrame, _lastWidth * 4);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(src));
             using var fs = File.Create(path);
             encoder.Save(fs);
-            StatusText.Text = $"SAVED: {Path.GetFileName(path)}";
+
+            await Task.Delay(90);
+            ShutterFlash.Visibility = Visibility.Collapsed;
+            StatusText.Text = $"SAVED {_lastWidth}×{_lastHeight}: {Path.GetFileName(path)}";
         }
         catch (Exception ex)
         {
+            ShutterFlash.Visibility = Visibility.Collapsed;
             StatusText.Text = $"Save error: {ex.Message}";
         }
     }
@@ -269,25 +335,51 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (!_media.IsRecording)
+            if (_videoWriter == null && !_media.IsRecording)
             {
-                string? path = await _media.StartRecordingAsync();
-                if (path != null)
+                if (_lastWidth >= 320 && _lastHeight >= 240)
+                {
+                    try
+                    {
+                        var writer = new Saravi2KVideoWriter(_lastWidth, _lastHeight, fps: 24, bitrate: 32_000_000u);
+                        string outPath = await writer.StartAsync();
+                        _videoWriter = writer;
+                        BtnRecord.Content = "STOP REC";
+                        StatusText.Text = $"REC 2K: {Path.GetFileName(outPath)}";
+                        return;
+                    }
+                    catch
+                    {
+                        _videoWriter?.Dispose();
+                        _videoWriter = null;
+                    }
+                }
+                string? fallbackPath = await _media.StartDirectRecordingAsync(_outputMode);
+                if (fallbackPath != null)
                 {
                     BtnRecord.Content = "STOP REC";
-                    StatusText.Text = $"RECORDING: {Path.GetFileName(path)}";
+                    StatusText.Text = $"REC DIRECT: {Path.GetFileName(fallbackPath)}";
                 }
+            }
+            else if (_videoWriter != null)
+            {
+                var w = _videoWriter;
+                _videoWriter = null;
+                string? saved = await w.StopAsync();
+                w.Dispose();
+                BtnRecord.Content = "REC 2K MP4";
+                StatusText.Text = saved != null ? $"VIDEO SAVED: {Path.GetFileName(saved)}" : "Recording stopped (empty)";
             }
             else
             {
-                string? saved = await _media.StopRecordingAsync();
-                BtnRecord.Content = "REC MP4";
+                string? saved = await _media.StopDirectRecordingAsync();
+                BtnRecord.Content = "REC 2K MP4";
                 StatusText.Text = saved != null ? $"VIDEO SAVED: {Path.GetFileName(saved)}" : "Recording stopped";
             }
         }
         catch (Exception ex)
         {
-            BtnRecord.Content = "REC MP4";
+            BtnRecord.Content = "REC 2K MP4";
             StatusText.Text = $"Rec error: {ex.Message}";
         }
     }

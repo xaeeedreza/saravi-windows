@@ -17,7 +17,7 @@ namespace SaraviWindows.Engine;
 
 /// <summary>
 /// Root Windows camera engine built directly over Windows.Media.Capture.MediaCapture
-/// + VideoDeviceController so Saravi bypasses the locked stock Windows Camera app defaults
+/// + VideoDeviceController so Saravi bypasses locked Windows Camera defaults
 /// and unlocks every UVC resolution, frame rate, exposure, focus, white balance, and zoom range.
 /// </summary>
 public sealed class SaraviMediaEngine : IAsyncDisposable
@@ -29,7 +29,6 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
     private MediaFrameReader? _reader;
     private bool _isRecording;
     private StorageFile? _activeRecordFile;
-    private readonly object _frameLock = new();
 
     public CameraDeviceOption? ActiveDevice { get; private set; }
     public CameraFormatOption? ActiveFormat { get; private set; }
@@ -69,7 +68,6 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         }
         catch
         {
-            // Retry video-only if no microphone is attached
             settings.StreamingCaptureMode = StreamingCaptureMode.Video;
             await capture.InitializeAsync(settings);
         }
@@ -156,7 +154,6 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         }
         catch
         {
-            // Skip single transient corrupted frame
         }
         finally
         {
@@ -187,15 +184,11 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
     {
         var exp = _capture?.VideoDeviceController?.Exposure;
         if (exp == null || !exp.Capabilities.Supported) return;
-        if (manualValue == null)
-        {
-            exp.TrySetAuto(true);
-        }
+        if (manualValue == null) exp.TrySetAuto(true);
         else
         {
             exp.TrySetAuto(false);
-            double v = Math.Clamp(manualValue.Value, exp.Capabilities.Min, exp.Capabilities.Max);
-            exp.TrySetValue(v);
+            exp.TrySetValue(Math.Clamp(manualValue.Value, exp.Capabilities.Min, exp.Capabilities.Max));
         }
     }
 
@@ -203,15 +196,11 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
     {
         var f = _capture?.VideoDeviceController?.Focus;
         if (f == null || !f.Capabilities.Supported) return;
-        if (manualValue == null)
-        {
-            f.TrySetAuto(true);
-        }
+        if (manualValue == null) f.TrySetAuto(true);
         else
         {
             f.TrySetAuto(false);
-            double v = Math.Clamp(manualValue.Value, f.Capabilities.Min, f.Capabilities.Max);
-            f.TrySetValue(v);
+            f.TrySetValue(Math.Clamp(manualValue.Value, f.Capabilities.Min, f.Capabilities.Max));
         }
     }
 
@@ -233,8 +222,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
     {
         var wb = _capture?.VideoDeviceController?.WhiteBalance;
         if (wb == null || !wb.Capabilities.Supported) return;
-        if (kelvin == null)
-            wb.TrySetAuto(true);
+        if (kelvin == null) wb.TrySetAuto(true);
         else
         {
             wb.TrySetAuto(false);
@@ -242,7 +230,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         }
     }
 
-    public async Task<string?> StartRecordingAsync()
+    public async Task<string?> StartDirectRecordingAsync(OutputResolutionMode mode)
     {
         if (_capture == null || _isRecording) return null;
         string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Saravi");
@@ -252,22 +240,46 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         _activeRecordFile = await folder.CreateFileAsync(name, CreationCollisionOption.GenerateUniqueName);
 
         var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD1080p);
-        if (ActiveFormat != null)
+        if (mode == OutputResolutionMode.Qhd2K)
+        {
+            profile.Video.Width = 2560;
+            profile.Video.Height = 1440;
+            profile.Video.Bitrate = 35_000_000u;
+        }
+        else if (ActiveFormat != null)
         {
             profile.Video.Width = ActiveFormat.Width;
             profile.Video.Height = ActiveFormat.Height;
+            profile.Video.Bitrate = (ActiveFormat.Width >= 2560) ? 38_000_000u : 28_000_000u;
+        }
+        if (ActiveFormat != null)
+        {
             profile.Video.FrameRate.Numerator = (uint)Math.Max(1, Math.Round(ActiveFormat.Fps));
             profile.Video.FrameRate.Denominator = 1;
-            profile.Video.Bitrate = (ActiveFormat.Width >= 3840) ? 45_000_000u : 28_000_000u;
         }
         profile.Audio.Bitrate = 192_000u;
 
-        await _capture.StartRecordToStorageFileAsync(profile, _activeRecordFile);
+        try
+        {
+            await _capture.StartRecordToStorageFileAsync(profile, _activeRecordFile);
+        }
+        catch
+        {
+            // Fallback to camera native resolution if driver rejects direct 2K encode profile
+            var fallback = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD720p);
+            if (ActiveFormat != null)
+            {
+                fallback.Video.Width = ActiveFormat.Width;
+                fallback.Video.Height = ActiveFormat.Height;
+            }
+            fallback.Video.Bitrate = 20_000_000u;
+            await _capture.StartRecordToStorageFileAsync(fallback, _activeRecordFile);
+        }
         _isRecording = true;
         return _activeRecordFile.Path;
     }
 
-    public async Task<string?> StopRecordingAsync()
+    public async Task<string?> StopDirectRecordingAsync()
     {
         if (_capture == null || !_isRecording) return null;
         await _capture.StopRecordAsync();
@@ -281,7 +293,8 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Device: {ActiveDevice?.Name ?? "None"}");
-        sb.AppendLine($"Format: {ActiveFormat?.Label ?? "None"}");
+        sb.AppendLine($"Native Format: {ActiveFormat?.Label ?? "None"}");
+        sb.AppendLine("Pipeline: Temporal+Bilateral Denoise -> 2K Upscale -> CAS -> Styles");
         sb.AppendLine("----------------------------------------");
         var vdc = _capture?.VideoDeviceController;
         if (vdc != null)
@@ -307,7 +320,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
     {
         if (_isRecording)
         {
-            try { await StopRecordingAsync(); } catch { }
+            try { await StopDirectRecordingAsync(); } catch { }
         }
         if (_reader != null)
         {

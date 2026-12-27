@@ -1,8 +1,9 @@
 <Window x:Class="SaraviWindows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Saravi Camera — Windows Studio (ساروی)"
-        Width="1220" Height="780"
+        Title="Saravi Camera 2K Studio (ساروی)"
+        Icon="Assets/saravi.ico"
+        Width="1280" Height="820"
         MinWidth="960" MinHeight="640"
         Background="{StaticResource ObsidianBg}"
         WindowStartupLocation="CenterScreen">
@@ -10,7 +11,7 @@
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="320"/>
+            <ColumnDefinition Width="340"/>
         </Grid.ColumnDefinitions>
 
         <!-- Main Viewfinder Area -->
@@ -19,6 +20,12 @@
                    Stretch="Uniform"
                    MouseLeftButtonUp="PreviewImage_MouseLeftButtonUp"
                    Cursor="Cross"/>
+
+            <!-- Brief shutter blink overlay -->
+            <Border x:Name="ShutterFlash"
+                    Background="#CCFFFFFF"
+                    Visibility="Collapsed"
+                    IsHitTestVisible="False"/>
 
             <!-- Floating Status Pill -->
             <Border Background="{StaticResource GlassBg}"
@@ -30,7 +37,7 @@
                     HorizontalAlignment="Center"
                     Margin="0,12,0,0">
                 <TextBlock x:Name="StatusText"
-                           Text="SARAVI WINDOWS • READY"
+                           Text="SARAVI 2K STUDIO • READY"
                            Foreground="{StaticResource TextPrimary}"
                            FontWeight="Bold"
                            FontSize="12"/>
@@ -59,7 +66,7 @@
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <Button x:Name="BtnSnap"
-                            Content="CAPTURE PNG"
+                            Content="CAPTURE 2K PNG"
                             Style="{StaticResource GlassButton}"
                             Background="#FF1B2432"
                             Foreground="{StaticResource SaraviAmber}"
@@ -67,7 +74,7 @@
                             Margin="0,0,10,0"
                             Click="BtnSnap_Click"/>
                     <Button x:Name="BtnRecord"
-                            Content="REC MP4"
+                            Content="REC 2K MP4"
                             Style="{StaticResource GlassButton}"
                             Background="#FF421515"
                             Foreground="{StaticResource SaraviRed}"
@@ -86,15 +93,18 @@
         <!-- Right Pro Control Deck -->
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Background="#FF0B0F17" Padding="14">
             <StackPanel>
-                <TextBlock Text="SARAVI STUDIO" Foreground="{StaticResource SaraviAmber}" FontSize="15" FontWeight="Bold" Margin="0,0,0,4"/>
-                <TextBlock Text="Root MediaCapture + UVC Control" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="0,0,0,14"/>
+                <TextBlock Text="SARAVI 2K STUDIO" Foreground="{StaticResource SaraviAmber}" FontSize="15" FontWeight="Bold" Margin="0,0,0,2"/>
+                <TextBlock Text="Temporal + Bilateral Denoise • HP 640 2K Ready" Foreground="{StaticResource SaraviTeal}" FontSize="10" Margin="0,0,0,12"/>
 
                 <!-- Camera Source & Max Resolution Format -->
                 <TextBlock Text="CAMERA DEVICE" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
                 <ComboBox x:Name="DeviceCombo" SelectionChanged="DeviceCombo_SelectionChanged" Margin="0,0,0,8"/>
-                <TextBlock Text="FORMAT (RES / FPS)" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
-                <ComboBox x:Name="FormatCombo" SelectionChanged="FormatCombo_SelectionChanged" Margin="0,0,0,10"/>
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                <TextBlock Text="SENSOR INPUT FORMAT" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
+                <ComboBox x:Name="FormatCombo" SelectionChanged="FormatCombo_SelectionChanged" Margin="0,0,0,8"/>
+                <TextBlock Text="OUTPUT RESOLUTION (UPSCALE)" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
+                <ComboBox x:Name="OutputResCombo" SelectionChanged="OutputResCombo_SelectionChanged" Margin="0,0,0,10"/>
+
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                     <Button Content="REFRESH" Style="{StaticResource GlassButton}" Click="BtnRefresh_Click" Margin="0,0,8,0"/>
                     <Button Content="HW PROBE" Style="{StaticResource GlassButton}" Foreground="{StaticResource SaraviTeal}" Click="BtnProbe_Click"/>
                 </StackPanel>
@@ -102,14 +112,24 @@
                 <!-- Galaxy A07 Phone Bridge -->
                 <TextBlock Text="PHONE BRIDGE (MJPEG / ADB)" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
                 <TextBox x:Name="BridgeUrlBox" Text="http://127.0.0.1:8765/stream" Background="#FF141A26" Foreground="White" BorderBrush="{StaticResource GlassBorder}" Padding="6" Margin="0,0,0,6"/>
-                <Button x:Name="BtnBridge" Content="CONNECT PHONE STREAM" Style="{StaticResource GlassButton}" Click="BtnBridge_Click" Margin="0,0,0,16"/>
+                <Button x:Name="BtnBridge" Content="CONNECT PHONE STREAM" Style="{StaticResource GlassButton}" Click="BtnBridge_Click" Margin="0,0,0,14"/>
+
+                <!-- Noise Reduction & 2K Detail Boost -->
+                <TextBlock x:Name="DenoiseLabel" Text="NOISE REDUCTION: 75%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
+                <Slider x:Name="DenoiseSlider" Minimum="0" Maximum="100" Value="75" ValueChanged="DenoiseSlider_ValueChanged" Margin="0,2,0,8"/>
+
+                <TextBlock x:Name="DetailLabel" Text="2K DETAIL / CLARITY: 45%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
+                <Slider x:Name="DetailSlider" Minimum="0" Maximum="100" Value="45" ValueChanged="DetailSlider_ValueChanged" Margin="0,2,0,6"/>
+
+                <CheckBox x:Name="AutoLiftCheck" Content="Auto Low-Light Studio Lift" IsChecked="True" Foreground="White" Checked="AutoLiftCheck_Changed" Unchecked="AutoLiftCheck_Changed" Margin="0,0,0,4"/>
+                <CheckBox x:Name="ShutterSoundCheck" Content="Shutter Sound" IsChecked="True" Foreground="White" Margin="0,0,0,12"/>
 
                 <!-- Hybrid Zoom & Cinematic Aperture -->
                 <TextBlock x:Name="ZoomLabel" Text="HYBRID ZOOM: 1.0x" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold"/>
-                <Slider x:Name="ZoomSlider" Minimum="1" Maximum="10" Value="1" TickFrequency="0.1" ValueChanged="ZoomSlider_ValueChanged" Margin="0,2,0,10"/>
+                <Slider x:Name="ZoomSlider" Minimum="1" Maximum="10" Value="1" TickFrequency="0.1" ValueChanged="ZoomSlider_ValueChanged" Margin="0,2,0,8"/>
 
                 <TextBlock x:Name="BokehLabel" Text="CINEMATIC BLUR: OFF" Foreground="{StaticResource SaraviAmber}" FontSize="11" FontWeight="Bold"/>
-                <Slider x:Name="BokehSlider" Minimum="0" Maximum="1" Value="0" ValueChanged="BokehSlider_ValueChanged" Margin="0,2,0,14"/>
+                <Slider x:Name="BokehSlider" Minimum="0" Maximum="1" Value="0" ValueChanged="BokehSlider_ValueChanged" Margin="0,2,0,12"/>
 
                 <!-- Photographic Styles -->
                 <TextBlock Text="PHOTOGRAPHIC STYLES" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,4"/>
@@ -120,7 +140,7 @@
                 <TextBlock x:Name="ColorLabel" Text="COLOR: 0.00" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
                 <Slider x:Name="ColorSlider" Minimum="-1" Maximum="1" Value="0" ValueChanged="StyleSlider_ValueChanged" Margin="0,2,0,6"/>
                 <TextBlock x:Name="WarmthLabel" Text="WARMTH: 0.00" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
-                <Slider x:Name="WarmthSlider" Minimum="-1" Maximum="1" Value="0" ValueChanged="StyleSlider_ValueChanged" Margin="0,2,0,14"/>
+                <Slider x:Name="WarmthSlider" Minimum="-1" Maximum="1" Value="0" ValueChanged="StyleSlider_ValueChanged" Margin="0,2,0,12"/>
 
                 <!-- Direct UVC Hardware Controls -->
                 <TextBlock Text="UVC HARDWARE OVERRIDES" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="Bold" Margin="0,0,0,6"/>

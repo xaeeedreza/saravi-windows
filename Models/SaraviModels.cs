@@ -1,10 +1,27 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Windows.Media.Capture.Frames;
-using Windows.Media.Devices;
 
 namespace SaraviWindows.Models;
+
+public enum OutputResolutionMode
+{
+    Qhd2K,
+    FullHd1080p,
+    Native
+}
+
+public sealed record ResolutionOption(OutputResolutionMode Mode, string Label)
+{
+    public static readonly IReadOnlyList<ResolutionOption> All = new[]
+    {
+        new ResolutionOption(OutputResolutionMode.Qhd2K, "2K QHD (2560×1440)"),
+        new ResolutionOption(OutputResolutionMode.FullHd1080p, "Full HD (1920×1080)"),
+        new ResolutionOption(OutputResolutionMode.Native, "Native Sensor")
+    };
+
+    public override string ToString() => Label;
+}
 
 public sealed record StylePreset(
     string Id,
@@ -30,7 +47,11 @@ public sealed record StylePreset(
 }
 
 public sealed record RenderParameters(
+    OutputResolutionMode OutputMode = OutputResolutionMode.Qhd2K,
     float ShaderZoom = 1.0f,
+    float DenoiseStrength = 0.75f,
+    float DetailBoost = 0.45f,
+    bool AutoDynamicRange = true,
     bool MirrorX = false,
     float StyleTone = 0.0f,
     float StyleColor = 0.0f,
@@ -41,6 +62,8 @@ public sealed record RenderParameters(
     float FocusX = 0.5f,
     float FocusY = 0.45f
 );
+
+public readonly record struct ProcessedFrame(byte[] Pixels, int Width, int Height);
 
 public sealed record CameraFormatOption(
     string Label,
