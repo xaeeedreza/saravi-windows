@@ -11,13 +11,13 @@ public enum EvolutionLightBand { Dark, Indoor, Daylight }
 public sealed class WindowsOpticalGenome
 {
     public float DenoiseBias { get; set; } = 0.0f;          // [-0.15..+0.15]
-    public float MtfGain { get; set; } = 0.56f;             // [0.35..1.15]
+    public float MtfGain { get; set; } = 0.62f;             // [0.35..1.15]
     public float MtfThreshold { get; set; } = 4.2f;         // [2.0..8.5]
-    public float BlackPullFactor { get; set; } = 0.42f;     // [0.20..0.60]
-    public float WbBlend { get; set; } = 0.22f;             // [0.10..0.38]
-    public float IspSharpnessNorm { get; set; } = 0.50f;    // [0.25..0.75]
-    public float IspGammaNorm { get; set; } = 0.25f;        // [0.20..0.55]
-    public float IspContrastNorm { get; set; } = 0.56f;     // [0.45..0.68]
+    public float BlackPullFactor { get; set; } = 0.35f;     // repurposed as ShadowLift [0.05..0.65]
+    public float WbBlend { get; set; } = 0.20f;             // [0.10..0.38]
+    public float IspSharpnessNorm { get; set; } = 0.38f;    // [0.25..0.75]
+    public float IspGammaNorm { get; set; } = 0.39f;        // [0.25..0.60] (250 on Realtek [92..500])
+    public float IspContrastNorm { get; set; } = 0.50f;     // [0.42..0.62] (32 on Realtek [0..64])
     public int Generation { get; set; }
     public float BestFitness { get; set; }
     public int AcceptedMutations { get; set; }
@@ -73,7 +73,7 @@ public sealed class SaraviAutoEvolutionEngine
     {
         string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Saravi");
         Directory.CreateDirectory(dir);
-        _genomePath = Path.Combine(dir, "optical_genome.json");
+        _genomePath = Path.Combine(dir, "optical_genome_v2.json");
         Load();
     }
 
@@ -145,7 +145,7 @@ public sealed class SaraviAutoEvolutionEngine
                 {
                     float avg = _trialAccum / _trialSamples;
                     var backup = _trialBackup ?? cur.Clone();
-                    if (avg > backup.BestFitness + 0.30f && frameMs <= 30.0)
+                    if (avg > backup.BestFitness + 0.30f && frameMs <= 42.0)
                     {
                         cur.BestFitness = avg;
                         cur.Generation++;
@@ -195,7 +195,7 @@ public sealed class SaraviAutoEvolutionEngine
             gammaNorm: g.IspGammaNorm,
             contrastNorm: g.IspContrastNorm,
             saturationNorm: 0.68f,
-            backlightComp: false,
+            backlightComp: true,
             lowLightComp: wantLowLight);
     }
 

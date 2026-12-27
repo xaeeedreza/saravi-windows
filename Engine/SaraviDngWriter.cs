@@ -113,13 +113,12 @@ public static class SaraviDngWriter
         float invN = 1f / validCount;
         // Build averaged float RGB Mat for clean flip/crop transform
         using var avgRgb = new Mat(height, width, MatType.CV_32FC3);
-        var idx = avgRgb.GetGenericIndexer<Vec3f>();
         int p = 0;
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++, p++)
             {
-                idx[y, x] = new Vec3f(accumR[p] * invN, accumG[p] * invN, accumB[p] * invN);
+                avgRgb.At<Vec3f>(y, x) = new Vec3f(accumR[p] * invN, accumG[p] * invN, accumB[p] * invN);
             }
         }
 
@@ -266,14 +265,13 @@ public static class SaraviDngWriter
             output.Write(header, 0, header.Length);
             output.Write(extBytes, 0, extBytes.Length);
 
-            var outIdx = work.GetGenericIndexer<Vec3f>();
             byte[] rowBuf = new byte[outW * 6];
             for (int y = 0; y < outH; y++)
             {
                 int di = 0;
                 for (int x = 0; x < outW; x++)
                 {
-                    Vec3f rgb = outIdx[y, x];
+                    Vec3f rgb = work.At<Vec3f>(y, x);
                     ushort r16 = (ushort)Math.Clamp((int)MathF.Round(rgb.Item0 * 65535f), 0, 65535);
                     ushort g16 = (ushort)Math.Clamp((int)MathF.Round(rgb.Item1 * 65535f), 0, 65535);
                     ushort b16 = (ushort)Math.Clamp((int)MathF.Round(rgb.Item2 * 65535f), 0, 65535);

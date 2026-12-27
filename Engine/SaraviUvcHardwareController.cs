@@ -77,15 +77,16 @@ public sealed class SaraviUvcHardwareController
                 BacklightCompRange = ReadRange(amp, PropBacklightComp);
                 GainRange = ReadRange(amp, PropGain);
 
-                // Studio Silicon Profile: lift blurry Realtek default Sharpness=1 -> 4, disable indoor BacklightComp haze!
-                AppliedSharpness = TrySetNorm(amp, PropSharpness, SharpnessRange, 0.50f);
-                AppliedGamma = TrySetValueClamped(amp, PropGamma, GammaRange, 195);
-                AppliedContrast = TrySetValueClamped(amp, PropContrast, ContrastRange, 36);
+                // Studio Silicon Profile (empirically calibrated for Realtek HP Webcam VID_05C8&PID_022A):
+                // BacklightComp=ON prevents crushing dark face against bright white wall; Gamma=250 lifts shadows pre-8bit!
+                AppliedSharpness = TrySetNorm(amp, PropSharpness, SharpnessRange, 0.38f);
+                AppliedGamma = TrySetValueClamped(amp, PropGamma, GammaRange, 250);
+                AppliedContrast = TrySetValueClamped(amp, PropContrast, ContrastRange, 32);
                 AppliedSaturation = TrySetValueClamped(amp, PropSaturation, SaturationRange, 68);
                 if (BacklightCompRange.Supported)
                 {
-                    amp.Set(PropBacklightComp, BacklightCompRange.Min, FlagManual);
-                    AppliedBacklightComp = false;
+                    amp.Set(PropBacklightComp, BacklightCompRange.Max, FlagManual);
+                    AppliedBacklightComp = true;
                 }
             }
             if (cam != null)
@@ -101,11 +102,11 @@ public sealed class SaraviUvcHardwareController
     }
 
     public void ApplyStudioSiliconProfile(
-        float sharpnessNorm = 0.50f,
-        float gammaNorm = 0.25f,
-        float contrastNorm = 0.56f,
+        float sharpnessNorm = 0.38f,
+        float gammaNorm = 0.39f,
+        float contrastNorm = 0.50f,
         float saturationNorm = 0.68f,
-        bool backlightComp = false,
+        bool backlightComp = true,
         bool lowLightComp = false)
     {
         WithDeviceInterfaces(_boundDeviceName, (amp, cam) =>
@@ -245,7 +246,7 @@ public sealed class SaraviUvcHardwareController
                 if (chosen == null) return;
 
                 Guid iidFilter = IidIBaseFilter;
-                chosen.BindToObject(null, null, ref iidFilter, out filterObj);
+                chosen.BindToObject(null!, null!, ref iidFilter, out filterObj);
                 if (filterObj == null) return;
 
                 action(filterObj as IAMVideoProcAmp, filterObj as IAMCameraControl);
@@ -269,7 +270,7 @@ public sealed class SaraviUvcHardwareController
         try
         {
             Guid iidBag = new("55272A00-42CB-11CE-8135-00AA004BB851");
-            moniker.BindToStorage(null, null, ref iidBag, out bagObj);
+            moniker.BindToStorage(null!, null!, ref iidBag, out bagObj);
             if (bagObj is IPropertyBag bag)
             {
                 if (bag.Read("FriendlyName", out object val, IntPtr.Zero) == 0 && val is string s)

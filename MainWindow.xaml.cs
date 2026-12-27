@@ -171,7 +171,7 @@ public partial class MainWindow : Window
             // BacklightComp=true washes out indoor Realtek HP Webcam contrast — SiliconIsp disables it!
             FormatCombo.ItemsSource = formats;
             if (formats.Count > 0) FormatCombo.SelectedIndex = 0;
-            StatusText.Text = $"SARAVI v3.2 • {dev.Name} • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}";
+            StatusText.Text = $"SARAVI v3.3 • {dev.Name} • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}";
         }
         catch (Exception ex)
         {
@@ -185,7 +185,7 @@ public partial class MainWindow : Window
         if (FormatCombo.SelectedItem is not CameraFormatOption fmt) return;
         if (_media.ActiveFormat?.Label == fmt.Label) return;
         await _media.ApplyFormatAsync(fmt);
-        StatusText.Text = $"SARAVI v3.2 • IN {fmt.Label}";
+        StatusText.Text = $"SARAVI v3.3 • IN {fmt.Label}";
     }
 
     private void OutputResCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -307,7 +307,7 @@ public partial class MainWindow : Window
                 string recTag = _videoWriter != null || _media.IsRecording ? $" • REC {(int)_fpsMode}fps" : "";
                 string bridgeTag = _bridge.IsConnected ? $" • BR {_bridge.BridgeFps}fps (drop {_bridge.DroppedFrames})" : "";
                 int equivMm = Math.Clamp((int)MathF.Round(18.0f * _currentZoom), 18, 200);
-                StatusText.Text = $"SARAVI v3.2 • {equivMm}mm • {outW}×{outH} • {_currentFps}fps • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}{bridgeTag}{recTag}";
+                StatusText.Text = $"SARAVI v3.3 • {equivMm}mm • {outW}×{outH} • {_currentFps}fps • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}{bridgeTag}{recTag}";
             });
         }
         catch (Exception ex) { _durability.LogCrash("HandleIncomingFrame", ex); }
@@ -443,7 +443,7 @@ public partial class MainWindow : Window
                         "\n--- Auto-Evolution Optical Engine ---\n" + _evolution.StatusSummary() +
                         "\n--- Autonomous Light Sensor ---\n" + _lightSensor.StatusSummary() +
                         "\n--- Durability Guard ---\n" + _durability.BuildHealthReport();
-        MessageBox.Show(report, "Saravi Windows v3.2 Silicon ISP & Evolution Probe", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(report, "Saravi Windows v3.3 Silicon ISP & CAS Probe", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void BtnHist_Click(object sender, RoutedEventArgs e) { _histEnabled = !_histEnabled; UpdateToggleVisuals(); }
@@ -483,14 +483,14 @@ public partial class MainWindow : Window
     {
         _denoiseStrength = (float)(e.NewValue / 100.0);
         _durability.Settings.DenoisePercent = e.NewValue;
-        if (DenoiseLabel != null) DenoiseLabel.Text = $"YCrCb CHROMA + BILATERAL: {(int)Math.Round(e.NewValue)}%";
+        if (DenoiseLabel != null) DenoiseLabel.Text = $"CHROMA DENOISE: {(int)Math.Round(e.NewValue)}%";
     }
 
     private void DetailSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         _detailBoost = (float)(e.NewValue / 100.0);
         _durability.Settings.DetailPercent = e.NewValue;
-        if (DetailLabel != null) DetailLabel.Text = $"OPTICAL MTF CLARITY: {(int)Math.Round(e.NewValue)}%";
+        if (DetailLabel != null) DetailLabel.Text = $"FIDELITYFX CAS CLARITY: {(int)Math.Round(e.NewValue)}%";
     }
 
     private void AutoLiftCheck_Changed(object sender, RoutedEventArgs e) { if (AutoLiftCheck != null) _autoDynamicRange = AutoLiftCheck.IsChecked == true; }
@@ -582,7 +582,7 @@ public partial class MainWindow : Window
             }
             TimerCountdownText.Visibility = Visibility.Collapsed;
         }
-        await CaptureMasterStillAsync(_hdrEnabled ? 3 : 1);
+        await CaptureMasterStillAsync(_hdrEnabled ? 4 : 3);
     }
 
     private async void BtnRawDng_Click(object sender, RoutedEventArgs e)
@@ -664,7 +664,7 @@ public partial class MainWindow : Window
                 byte[] copy = new byte[_latestRawFrame.Length];
                 Buffer.BlockCopy(_latestRawFrame, 0, copy, 0, copy.Length);
                 frames.Add(copy);
-                if (i + 1 < hdrFrames) await Task.Delay(120);
+                if (i + 1 < hdrFrames) await Task.Delay(35);
             }
             int rw = _latestRawW, rh = _latestRawH;
             float shaderZoom = (float)Math.Max(1.0, _currentZoom / Math.Min(_currentZoom, Math.Max(1.0, _media.MaxHardwareZoom)));
