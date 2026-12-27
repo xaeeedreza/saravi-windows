@@ -20,8 +20,32 @@ public enum FocusPlaneMode
 
 public enum TargetFpsMode
 {
+    Fps24 = 24,
     Fps30 = 30,
     Fps60 = 60
+}
+
+public enum GridOverlayMode
+{
+    Off,
+    Thirds,
+    Golden,
+    Crosshair
+}
+
+public enum TimerMode
+{
+    Off = 0,
+    Sec3 = 3,
+    Sec5 = 5,
+    Sec10 = 10
+}
+
+public enum VideoSpeedMode
+{
+    Normal1x = 1,
+    TimeLapse2x = 2,
+    TimeLapse5x = 5
 }
 
 public sealed record ResolutionOption(OutputResolutionMode Mode, string Label)
@@ -77,8 +101,14 @@ public sealed record RenderParameters(
     float FocusDistance = 0.35f,
     float FocusX = 0.5f,
     float FocusY = 0.45f,
+    float TapColorR = 0.5f,
+    float TapColorG = 0.5f,
+    float TapColorB = 0.5f,
     float LowLightGain = 0.12f,
     int FocalLengthMm = 18,
+    bool EnableEis = false,
+    bool ZebraEnabled = false,
+    bool FocusPeaking = false,
     long FrameIndex = 0
 );
 

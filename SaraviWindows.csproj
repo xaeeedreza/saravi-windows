@@ -9,14 +9,19 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <AssemblyName>SaraviWindows</AssemblyName>
     <RootNamespace>SaraviWindows</RootNamespace>
-    <Version>2.0.0</Version>
+    <Version>3.0.0</Version>
     <Authors>Saeed (Saravi Studio)</Authors>
-    <Product>Saravi Camera for Windows (Canon 18-55 IS STM • 2K Studio)</Product>
+    <Product>Saravi Camera for Windows (Canon R5 II • 18-55 IS STM • OpenCV 2K Studio)</Product>
     <ApplicationIcon>Assets\saravi.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="Assets\saravi.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.14.0.20261127" />
   </ItemGroup>
 
 </Project>
