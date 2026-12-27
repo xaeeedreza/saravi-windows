@@ -8,13 +8,14 @@ using SaraviWindows.Models;
 namespace SaraviWindows.Engine;
 
 /// <summary>
-/// Saravi Windows v3.0.0 Native C++ SIMD/AVX2 OpenCvSharp4 Optical Engine:
-///  - Zero-Ghost Temporal Gate (MotionCutoff=16, MaxHistoryFactor=0.26, instant snap on motion)
-///  - Optional Optical EIS (Cv2.PhaseCorrelate damped sub-pixel shift)
-///  - Live Pipeline: Bilateral + CIE Lab CLAHE + Optical MTF Unsharp + Edge-Aware AF/NEAR/FAR Bokeh
-///    + Canon EOS R5 II 3x3 Matrix + ACES Filmic Shoulder + Zebra + Sobel Focus Peaking + 64-bin Histogram
-///  - 2K Master Still Pipeline: FastNlMeansDenoisingColored + Lanczos4 2560x1440 + DetailEnhance + PNG Encode
-///  - 3-Frame Mertens Exposure-Weight HDR Fusion
+/// Saravi Windows v3.1.0 Native C++ SIMD/AVX2 OpenCvSharp4 Studio Optical Engine:
+///  - Zero-Freeze EnsureOddKernel() guard across EVERY Cv2.GaussianBlur invocation
+///  - Zero-Ghost Temporal Gate (MotionCutoff=16, MaxHistoryFactor=0.28, instant snap on motion)
+///  - Decoupled YCrCb Chroma/Luma Split Denoise (strong chroma cleanup, sharp edge-preserving luma!)
+///  - Bounded Gray-World WB + 2nd-percentile Black-Point Anchor (eliminates muddy indoor haze)
+///  - Live Cubic Upscale to 1280px + Thresholded Optical MTF Unsharp Mask (zero live CLAHE block noise!)
+///  - Half-Res Smooth Dual-Plane AF/NEAR/FAR Bokeh (4x faster & creamier!)
+///  - 2K Master Still Pipeline: YCrCb + Balanced NLM + Lanczos4 2560x1440 + Subtle 25% Luma CLAHE + MTF
 /// </summary>
 public sealed class SaraviFrameProcessor
 {
@@ -36,7 +37,10 @@ public sealed class SaraviFrameProcessor
     public int[] LastHistogram64 { get; private set; } = new int[64];
 
     private const float MotionCutoff = 16f;
-    private const float MaxHistoryFactor = 0.26f;
+    private const float MaxHistoryFactor = 0.28f;
+
+    /// <summary>Guarantees odd positive OpenCV kernel sizes (>= 3) to prevent ksize % 2 == 1 crashes forever.</summary>
+    public static int EnsureOddKernel(int k) => Math.Max(3, k | 1);
 
     public ProcessedFrame ProcessLiveFast(byte[] src, int srcW, int srcH, RenderParameters p)
     {
@@ -108,46 +112,40 @@ public sealed class SaraviFrameProcessor
         float zoom = Math.Clamp(p.ShaderZoom, 1.0f, 10.0f);
         using var zoomed = zoom > 1.02f ? CropCenter(bgr, zoom) : bgr.Clone();
 
-        // Keep live preview super smooth (capped at 1280px wide)
-        int maxLiveLong = p.OutputMode == OutputResolutionMode.Native ? zoomed.Cols : Math.Min(Math.Max(srcW, srcH), 1280);
+        // Stage 2: Decoupled YCrCb Chroma/Luma Split Denoise AT SENSOR SIZE (kills rainbow noise, preserves crisp luma!)
+        using var cleanSensor = new Mat();
+        ApplyYCrCbSplitDenoise(zoomed, cleanSensor, nr);
+
+        // Stage 3: Bounded Gray-World WB + 2nd-percentile Black-Point Anchor
+        ApplyCleanStudioBalance(cleanSensor);
+
+        // Stage 4: Live Super-Resolution Upscale (VGA 640x480 -> crisp 1280px live!)
+        int maxLiveLong = p.OutputMode == OutputResolutionMode.Native ? cleanSensor.Cols : 1280;
         int outW, outH;
-        if (zoomed.Cols >= zoomed.Rows)
+        if (cleanSensor.Cols >= cleanSensor.Rows)
         {
-            outW = Math.Min(Math.Max(zoomed.Cols, srcW > maxLiveLong ? maxLiveLong : zoomed.Cols), maxLiveLong);
-            outH = Math.Max(2, (int)Math.Round(outW * (zoomed.Rows / (double)Math.Max(1, zoomed.Cols))));
+            outW = p.OutputMode == OutputResolutionMode.Native ? cleanSensor.Cols : Math.Max(Math.Min(cleanSensor.Cols, 1280), Math.Min(1280, Math.Max(cleanSensor.Cols * 2, 960)));
+            outW = Math.Min(outW, maxLiveLong);
+            outH = Math.Max(2, (int)Math.Round(outW * (cleanSensor.Rows / (double)Math.Max(1, cleanSensor.Cols))));
         }
         else
         {
-            outH = Math.Min(Math.Max(zoomed.Rows, srcH > maxLiveLong ? maxLiveLong : zoomed.Rows), maxLiveLong);
-            outW = Math.Max(2, (int)Math.Round(outH * (zoomed.Cols / (double)Math.Max(1, zoomed.Rows))));
+            outH = p.OutputMode == OutputResolutionMode.Native ? cleanSensor.Rows : Math.Max(Math.Min(cleanSensor.Rows, 1280), Math.Min(1280, Math.Max(cleanSensor.Rows * 2, 960)));
+            outH = Math.Min(outH, maxLiveLong);
+            outW = Math.Max(2, (int)Math.Round(outH * (cleanSensor.Cols / (double)Math.Max(1, cleanSensor.Rows))));
         }
         if ((outW & 1) != 0) outW++;
         if ((outH & 1) != 0) outH++;
 
         using var work = new Mat();
-        Cv2.Resize(zoomed, work, new Size(outW, outH), 0, 0, InterpolationFlags.Linear);
+        InterpolationFlags liveInterp = (outW > cleanSensor.Cols || outH > cleanSensor.Rows) ? InterpolationFlags.Cubic : InterpolationFlags.Linear;
+        Cv2.Resize(cleanSensor, work, new Size(outW, outH), 0, 0, liveInterp);
 
-        // Fast native OpenCV Bilateral Denoise (edge-preserving!)
-        using var denoised = new Mat();
-        if (nr > 0.12f)
-        {
-            double sigma = 14.0 + nr * 28.0;
-            Cv2.BilateralFilter(work, denoised, d: 5, sigmaColor: sigma, sigmaSpace: sigma * 0.6);
-        }
-        else
-        {
-            work.CopyTo(denoised);
-        }
-
-        // CIE Lab CLAHE local micro-contrast
-        ApplyClaheLab(denoised, clipLimit: 1.45 + p.DetailBoost * 0.9);
-
-        // Optical MTF Unsharp Mask
-        using var blurSharp = new Mat();
-        Cv2.GaussianBlur(denoised, blurSharp, new Size(0, 0), sigmaX: 1.2);
-        double sharpAmt = 0.25 + p.DetailBoost * 0.55 + (zoom - 1.0) * 0.08;
+        // Stage 5: Thresholded Optical MTF Unsharp Mask (sharpens eyes/hair/edges; leaves flat walls clean!)
+        double sharpAmt = 0.42 + p.DetailBoost * 0.65 + (zoom - 1.0) * 0.10;
+        double noiseFloor = 3.5 + nr * 4.5;
         using var graded = new Mat();
-        Cv2.AddWeighted(denoised, 1.0 + sharpAmt, blurSharp, -sharpAmt, 0.0, graded);
+        ApplyThresholdedUnsharp(work, graded, sigma: 1.25, amount: sharpAmt, threshold: noiseFloor);
 
         // Convert to BGRA byte buffer for Canon Matrix + Bokeh + Zebra + Focus Peaking + Histogram
         using var gradedBgra = new Mat();
@@ -157,16 +155,10 @@ public sealed class SaraviFrameProcessor
         if (_liveOutBuf.Length != outBytes) _liveOutBuf = new byte[outBytes];
         Marshal.Copy(gradedBgra.Data, _liveOutBuf, 0, outBytes);
 
-        // Optional Edge-Aware Bokeh blur layer
-        byte[]? blurBytes = null;
-        if (p.BokehStrength > 0.02f)
-        {
-            using var bokehMat = new Mat();
-            int k = 11 + ((int)(p.BokehStrength * 14f) | 1);
-            Cv2.GaussianBlur(gradedBgra, bokehMat, new Size(k, k), 0);
-            blurBytes = new byte[outBytes];
-            Marshal.Copy(bokehMat.Data, blurBytes, 0, outBytes);
-        }
+        // Optional Half-Res Smooth Edge-Aware Bokeh layer (EnsureOddKernel prevents focus freeze!)
+        byte[]? blurBytes = p.BokehStrength > 0.02f
+            ? BuildBokehLayerBgra(gradedBgra, p.BokehStrength)
+            : null;
 
         EnsureToneLut(p.StyleTone, p.IsLogFlat, p.AutoDynamicRange, ll);
         ApplyCanonPostAndOverlays(_liveOutBuf, blurBytes, outW, outH, p, computeHistogram: true, enableDiagnosticOverlays: true);
@@ -193,36 +185,32 @@ public sealed class SaraviFrameProcessor
         float ll = Math.Clamp(p.LowLightGain, 0f, 1f);
         float nr = Math.Clamp(p.DenoiseStrength + ll * 0.24f, 0f, 1f);
 
-        // Non-Local Means denoising at sensor size (far cleaner than bilateral!)
+        // Stage 1: Chroma cleanup + balanced Non-Local Means denoising at sensor size (sharp, zero plastic smear!)
+        using var chromaClean = new Mat();
+        ApplyYCrCbSplitDenoise(zoomed, chromaClean, Math.Min(0.65f, nr));
         using var nlm = new Mat();
         if (nr > 0.10f)
         {
-            float hL = 3f + nr * 7.5f;
-            float hC = 4f + nr * 10.0f;
-            Cv2.FastNlMeansDenoisingColored(zoomed, nlm, h: hL, hColor: hC, templateWindowSize: 5, searchWindowSize: 15);
+            float hL = 2.2f + nr * 4.2f;
+            float hC = 5.0f + nr * 8.5f;
+            Cv2.FastNlMeansDenoisingColored(chromaClean, nlm, h: hL, hColor: hC, templateWindowSize: 5, searchWindowSize: 15);
         }
         else
         {
-            zoomed.CopyTo(nlm);
+            chromaClean.CopyTo(nlm);
         }
 
-        // Lanczos4 8x8 super-resolution resize to 2K QHD (2560x1440) or 1080p
+        ApplyCleanStudioBalance(nlm);
+
+        // Stage 2: Lanczos4 8x8 super-resolution resize to 2K QHD (2560x1440) or 1080p
         var (outW, outH) = ResolveOutputSize(srcW, srcH, p.OutputMode == OutputResolutionMode.Native ? OutputResolutionMode.Qhd2K : p.OutputMode);
         using var up = new Mat();
         Cv2.Resize(nlm, up, new Size(outW, outH), 0, 0, InterpolationFlags.Lanczos4);
 
-        // Real CIE Lab CLAHE + DetailEnhance
-        ApplyClaheLab(up, clipLimit: 1.7 + p.DetailBoost * 1.1);
+        // Stage 3: Subtle 25%-blended luminance-only CLAHE + Thresholded Optical MTF unsharp
+        ApplySubtleLumaClahe(up, clipLimit: 1.15, blendWeight: 0.25);
         using var enhanced = new Mat();
-        if (p.DetailBoost > 0.12f)
-        {
-            Cv2.DetailEnhance(up, enhanced, sigmaS: 8f, sigmaR: 0.12f + p.DetailBoost * 0.10f);
-            Cv2.AddWeighted(up, 0.65, enhanced, 0.35, 0.0, enhanced);
-        }
-        else
-        {
-            up.CopyTo(enhanced);
-        }
+        ApplyThresholdedUnsharp(up, enhanced, sigma: 1.4, amount: 0.45 + p.DetailBoost * 0.70, threshold: 3.0 + nr * 3.5);
 
         using var outBgraMat = new Mat();
         Cv2.CvtColor(enhanced, outBgraMat, ColorConversionCodes.BGR2BGRA);
@@ -230,15 +218,9 @@ public sealed class SaraviFrameProcessor
         byte[] outBuf = new byte[outBytes];
         Marshal.Copy(outBgraMat.Data, outBuf, 0, outBytes);
 
-        byte[]? blurBytes = null;
-        if (p.BokehStrength > 0.02f)
-        {
-            using var bokehMat = new Mat();
-            int k = 19 + ((int)(p.BokehStrength * 22f) | 1);
-            Cv2.GaussianBlur(outBgraMat, bokehMat, new Size(k, k), 0);
-            blurBytes = new byte[outBytes];
-            Marshal.Copy(bokehMat.Data, blurBytes, 0, outBytes);
-        }
+        byte[]? blurBytes = p.BokehStrength > 0.02f
+            ? BuildBokehLayerBgra(outBgraMat, p.BokehStrength)
+            : null;
 
         EnsureToneLut(p.StyleTone, p.IsLogFlat, p.AutoDynamicRange, ll);
         ApplyCanonPostAndOverlays(outBuf, blurBytes, outW, outH, p, computeHistogram: false, enableDiagnosticOverlays: false);
@@ -326,18 +308,140 @@ public sealed class SaraviFrameProcessor
         return roi.Clone();
     }
 
-    private static void ApplyClaheLab(Mat bgr, double clipLimit)
+    private static byte[] BuildBokehLayerBgra(Mat srcBgra, float bokehStrength)
+    {
+        int w = srcBgra.Cols;
+        int h = srcBgra.Rows;
+        int hw = Math.Max(2, w / 2);
+        int hh = Math.Max(2, h / 2);
+        int k = EnsureOddKernel(7 + (int)(Math.Clamp(bokehStrength, 0f, 1f) * 16f));
+
+        using var half = new Mat();
+        Cv2.Resize(srcBgra, half, new Size(hw, hh), 0, 0, InterpolationFlags.Area);
+        using var halfBlur = new Mat();
+        Cv2.GaussianBlur(half, halfBlur, new Size(k, k), 0);
+        using var fullBlur = new Mat();
+        Cv2.Resize(halfBlur, fullBlur, new Size(w, h), 0, 0, InterpolationFlags.Linear);
+
+        byte[] bytes = new byte[w * h * 4];
+        Marshal.Copy(fullBlur.Data, bytes, 0, bytes.Length);
+        return bytes;
+    }
+
+    private static void ApplyYCrCbSplitDenoise(Mat bgrIn, Mat bgrOut, float nr)
+    {
+        if (nr <= 0.04f)
+        {
+            bgrIn.CopyTo(bgrOut);
+            return;
+        }
+        using var ycc = new Mat();
+        Cv2.CvtColor(bgrIn, ycc, ColorConversionCodes.BGR2YCrCb);
+        Mat[] ch = Cv2.Split(ycc);
+        try
+        {
+            // Strong chroma smoothing kills rainbow webcam blotches with ZERO edge sharpness loss
+            int ck = EnsureOddKernel(nr > 0.55f ? 7 : 5);
+            Cv2.GaussianBlur(ch[1], ch[1], new Size(ck, ck), 0);
+            Cv2.GaussianBlur(ch[2], ch[2], new Size(ck, ck), 0);
+
+            // Gentle edge-preserving luma bilateral (capped so skin/eyes never turn waxy)
+            using var yClean = new Mat();
+            double sigmaColor = 7.0 + nr * 14.0;
+            double sigmaSpace = 7.0 + nr * 9.0;
+            Cv2.BilateralFilter(ch[0], yClean, d: 5, sigmaColor: sigmaColor, sigmaSpace: sigmaSpace);
+            ch[0].Dispose();
+            ch[0] = yClean.Clone();
+
+            Cv2.Merge(ch, ycc);
+            Cv2.CvtColor(ycc, bgrOut, ColorConversionCodes.YCrCb2BGR);
+        }
+        finally
+        {
+            foreach (var c in ch) c.Dispose();
+        }
+    }
+
+    private static void ApplyCleanStudioBalance(Mat bgr)
+    {
+        try
+        {
+            using var small = new Mat();
+            Cv2.Resize(bgr, small, new Size(64, 48), 0, 0, InterpolationFlags.Area);
+            Scalar mean = Cv2.Mean(small);
+            double avg = (mean.Val0 + mean.Val1 + mean.Val2) / 3.0;
+            if (avg > 18.0 && avg < 235.0)
+            {
+                double gB = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val0) - 1.0) * 0.22, 0.88, 1.14);
+                double gG = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val1) - 1.0) * 0.22, 0.88, 1.14);
+                double gR = Math.Clamp(1.0 + (avg / Math.Max(1.0, mean.Val2) - 1.0) * 0.22, 0.88, 1.14);
+
+                using var gray = new Mat();
+                Cv2.CvtColor(small, gray, ColorConversionCodes.BGR2GRAY);
+                int total = gray.Rows * gray.Cols;
+                byte[] gBytes = new byte[total];
+                Marshal.Copy(gray.Data, gBytes, 0, total);
+                Array.Sort(gBytes);
+                double p2 = gBytes[Math.Clamp((int)(total * 0.02), 0, total - 1)];
+                double blackPull = (p2 >= 6.0 && p2 <= 28.0) ? p2 * 0.42 : 0.0;
+
+                Mat[] ch = Cv2.Split(bgr);
+                try
+                {
+                    ch[0].ConvertTo(ch[0], MatType.CV_8UC1, gB, -blackPull);
+                    ch[1].ConvertTo(ch[1], MatType.CV_8UC1, gG, -blackPull);
+                    ch[2].ConvertTo(ch[2], MatType.CV_8UC1, gR, -blackPull);
+                    Cv2.Merge(ch, bgr);
+                }
+                finally
+                {
+                    foreach (var c in ch) c.Dispose();
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static void ApplyThresholdedUnsharp(Mat bgrIn, Mat bgrOut, double sigma, double amount, double threshold)
+    {
+        using var blur = new Mat();
+        int k = EnsureOddKernel((int)Math.Ceiling(sigma * 3.0) * 2 + 1);
+        Cv2.GaussianBlur(bgrIn, blur, new Size(k, k), sigma);
+
+        using var sharpened = new Mat();
+        Cv2.AddWeighted(bgrIn, 1.0 + amount, blur, -amount, 0.0, sharpened);
+
+        using var diff = new Mat();
+        Cv2.Absdiff(bgrIn, blur, diff);
+        using var diffGray = new Mat();
+        Cv2.CvtColor(diff, diffGray, ColorConversionCodes.BGR2GRAY);
+        using var mask = new Mat();
+        Cv2.Threshold(diffGray, mask, threshold, 255, ThresholdTypes.Binary);
+
+        bgrIn.CopyTo(bgrOut);
+        sharpened.CopyTo(bgrOut, mask);
+    }
+
+    private static void ApplySubtleLumaClahe(Mat bgr, double clipLimit, double blendWeight)
     {
         try
         {
             using var lab = new Mat();
             Cv2.CvtColor(bgr, lab, ColorConversionCodes.BGR2Lab);
-            var channels = Cv2.Split(lab);
-            using var clahe = Cv2.CreateCLAHE(clipLimit: clipLimit, tileGridSize: new Size(8, 8));
-            clahe.Apply(channels[0], channels[0]);
-            Cv2.Merge(channels, lab);
-            Cv2.CvtColor(lab, bgr, ColorConversionCodes.Lab2BGR);
-            foreach (var c in channels) c.Dispose();
+            Mat[] channels = Cv2.Split(lab);
+            try
+            {
+                using var claheL = new Mat();
+                using var clahe = Cv2.CreateCLAHE(clipLimit: clipLimit, tileGridSize: new Size(8, 8));
+                clahe.Apply(channels[0], claheL);
+                Cv2.AddWeighted(channels[0], 1.0 - blendWeight, claheL, blendWeight, 0.0, channels[0]);
+                Cv2.Merge(channels, lab);
+                Cv2.CvtColor(lab, bgr, ColorConversionCodes.Lab2BGR);
+            }
+            finally
+            {
+                foreach (var c in channels) c.Dispose();
+            }
         }
         catch { }
     }
@@ -526,18 +630,22 @@ public sealed class SaraviFrameProcessor
         _cachedTone = tone; _cachedLog = isLogFlat; _cachedLift = autoLift; _cachedLowLight = lowLightGain;
 
         float ll = Math.Clamp(lowLightGain, 0f, 1f);
-        float liftGamma = 1.0f - ll * 0.28f;
-        float gamma = Math.Clamp(1.0f - tone * 0.48f - (autoLift ? 0.08f : 0f), 0.50f, 1.65f);
-        float sMix = Math.Clamp(-tone, 0.0f, 0.52f);
+        // Prevent double-lifting shadows into washed-out gray when AutoDynamicRange & lowLightGain are both active
+        float liftGamma = Math.Clamp(1.0f - ll * 0.20f - (autoLift ? 0.04f : 0f), 0.76f, 1.0f);
+        float gamma = Math.Clamp(1.0f - tone * 0.48f, 0.56f, 1.65f);
+        float sMix = Math.Clamp(-tone + 0.14f, 0.0f, 0.56f);
 
         for (int i = 0; i < 256; i++)
         {
             float n = i / 255f;
-            if (ll > 0.02f)
+            if (ll > 0.02f || autoLift)
             {
                 n = MathF.Pow(Math.Max(0.0001f, n), liftGamma);
-                float filmic = AcesShoulder(n * (1f + 0.35f * ll));
-                n = n * (1f - 0.48f * ll) + filmic * (0.48f * ll);
+                if (ll > 0.02f)
+                {
+                    float filmic = AcesShoulder(n * (1f + 0.28f * ll));
+                    n = n * (1f - 0.36f * ll) + filmic * (0.36f * ll);
+                }
             }
             float v;
             if (isLogFlat) v = 0.06f + 0.88f * MathF.Pow(Math.Clamp(n, 0f, 1f), 0.82f);
@@ -546,7 +654,6 @@ public sealed class SaraviFrameProcessor
                 float sCurve = n * n * (3f - 2f * n);
                 float blended = n * (1f - sMix) + sCurve * sMix;
                 v = MathF.Pow(Math.Clamp(blended, 0.0001f, 1f), gamma);
-                if (autoLift) v = Math.Clamp(v + (1f - v) * v * 0.08f, 0f, 1f);
             }
             _toneLut[i] = Math.Clamp(v * 255f, 0f, 255f);
         }

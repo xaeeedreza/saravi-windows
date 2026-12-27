@@ -1,7 +1,7 @@
 <Window x:Class="SaraviWindows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Saravi Camera 2K Studio v3.0 (OpenCV • Canon R5 II • 18-55 IS STM)"
+        Title="Saravi Camera 2K Studio v3.1 (OpenCV • YCrCb • Linear DNG 1.4 • 18-55 IS STM)"
         Icon="Assets/saravi.ico"
         Width="1360" Height="860"
         MinWidth="980" MinHeight="660"
@@ -69,7 +69,7 @@
                     HorizontalAlignment="Center"
                     Margin="0,12,0,0">
                 <TextBlock x:Name="StatusText"
-                           Text="SARAVI v3.0 • OPENCV • CANON 18-55 IS STM"
+                           Text="SARAVI v3.1 • OPENCV • CANON 18-55 IS STM"
                            Foreground="{StaticResource TextPrimary}"
                            FontWeight="Bold"
                            FontSize="12"/>
@@ -147,6 +147,14 @@
                             Padding="14,10"
                             Margin="0,0,4,0"
                             Click="BtnSnap_Click"/>
+                    <Button x:Name="BtnRawDng"
+                            Content="RAW DNG"
+                            Style="{StaticResource GlassButton}"
+                            Background="#FF152A2C"
+                            Foreground="{StaticResource SaraviTeal}"
+                            Padding="11,10"
+                            Margin="0,0,4,0"
+                            Click="BtnRawDng_Click"/>
                     <Button x:Name="BtnBurst"
                             Content="BURST x5"
                             Style="{StaticResource GlassButton}"
@@ -186,8 +194,8 @@
         <!-- Right Pro Control Deck -->
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Background="#FF0B0F17" Padding="14">
             <StackPanel>
-                <TextBlock Text="SARAVI v3.0 STUDIO" Foreground="{StaticResource SaraviAmber}" FontSize="15" FontWeight="Bold" Margin="0,0,0,2"/>
-                <TextBlock Text="OpenCvSharp4 • NV12 Top-Down • Canon R5 II" Foreground="{StaticResource SaraviTeal}" FontSize="10" Margin="0,0,0,10"/>
+                <TextBlock Text="SARAVI v3.1 STUDIO" Foreground="{StaticResource SaraviAmber}" FontSize="15" FontWeight="Bold" Margin="0,0,0,2"/>
+                <TextBlock Text="OpenCvSharp4 • YCrCb Split • Linear DNG 1.4" Foreground="{StaticResource SaraviTeal}" FontSize="10" Margin="0,0,0,10"/>
 
                 <!-- Pro Tools Quick Matrix -->
                 <WrapPanel Margin="0,0,0,10">
@@ -222,10 +230,10 @@
                 <Button x:Name="BtnBridge" Content="CONNECT PHONE STREAM" Style="{StaticResource GlassButton}" Click="BtnBridge_Click" Margin="0,0,0,12"/>
 
                 <!-- Optical Clarity & Zero-Ghost Denoise -->
-                <TextBlock x:Name="DenoiseLabel" Text="DENOISE (NLM/BILATERAL): 65%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
+                <TextBlock x:Name="DenoiseLabel" Text="YCrCb CHROMA + BILATERAL: 65%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
                 <Slider x:Name="DenoiseSlider" Minimum="0" Maximum="100" Value="65" ValueChanged="DenoiseSlider_ValueChanged" Margin="0,2,0,8"/>
 
-                <TextBlock x:Name="DetailLabel" Text="CLAHE + MTF CLARITY: 55%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
+                <TextBlock x:Name="DetailLabel" Text="OPTICAL MTF CLARITY: 55%" Foreground="{StaticResource SaraviTeal}" FontSize="11" FontWeight="Bold"/>
                 <Slider x:Name="DetailSlider" Minimum="0" Maximum="100" Value="55" ValueChanged="DetailSlider_ValueChanged" Margin="0,2,0,6"/>
 
                 <CheckBox x:Name="AutoLiftCheck" Content="Adaptive Dynamic Range Lift" IsChecked="True" Foreground="White" Checked="AutoLiftCheck_Changed" Unchecked="AutoLiftCheck_Changed" Margin="0,0,0,4"/>

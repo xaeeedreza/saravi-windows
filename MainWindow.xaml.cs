@@ -170,7 +170,7 @@ public partial class MainWindow : Window
             _media.TrySetBacklightCompensation(true);
             FormatCombo.ItemsSource = formats;
             if (formats.Count > 0) FormatCombo.SelectedIndex = 0;
-            StatusText.Text = $"SARAVI v3.0 • {dev.Name} • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}";
+            StatusText.Text = $"SARAVI v3.1 • {dev.Name} • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}";
         }
         catch (Exception ex)
         {
@@ -184,7 +184,7 @@ public partial class MainWindow : Window
         if (FormatCombo.SelectedItem is not CameraFormatOption fmt) return;
         if (_media.ActiveFormat?.Label == fmt.Label) return;
         await _media.ApplyFormatAsync(fmt);
-        StatusText.Text = $"SARAVI v3.0 • IN {fmt.Label}";
+        StatusText.Text = $"SARAVI v3.1 • IN {fmt.Label}";
     }
 
     private void OutputResCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -290,7 +290,7 @@ public partial class MainWindow : Window
 
                 string recTag = _videoWriter != null || _media.IsRecording ? $" • REC {(int)_fpsMode}fps" : "";
                 int equivMm = Math.Clamp((int)MathF.Round(18.0f * _currentZoom), 18, 200);
-                StatusText.Text = $"SARAVI v3.0 • {equivMm}mm • {outW}×{outH} • {_currentFps}fps • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}{recTag}";
+                StatusText.Text = $"SARAVI v3.1 • {equivMm}mm • {outW}×{outH} • {_currentFps}fps • {(_media.UsingNv12Pipeline ? "NV12" : "BGRA")}{recTag}";
             });
         }
         catch (Exception ex) { _durability.LogCrash("HandleIncomingFrame", ex); }
@@ -425,7 +425,7 @@ public partial class MainWindow : Window
         string report = _media.BuildProbeReport() +
                         "\n--- Autonomous Light Sensor ---\n" + _lightSensor.StatusSummary() +
                         "\n--- Durability Guard ---\n" + _durability.BuildHealthReport();
-        MessageBox.Show(report, "Saravi Windows v3.0 Optical & Durability Probe", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(report, "Saravi Windows v3.1 Optical & Durability Probe", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void BtnHist_Click(object sender, RoutedEventArgs e) { _histEnabled = !_histEnabled; UpdateToggleVisuals(); }
@@ -465,14 +465,14 @@ public partial class MainWindow : Window
     {
         _denoiseStrength = (float)(e.NewValue / 100.0);
         _durability.Settings.DenoisePercent = e.NewValue;
-        if (DenoiseLabel != null) DenoiseLabel.Text = $"DENOISE (NLM/BILATERAL): {(int)Math.Round(e.NewValue)}%";
+        if (DenoiseLabel != null) DenoiseLabel.Text = $"YCrCb CHROMA + BILATERAL: {(int)Math.Round(e.NewValue)}%";
     }
 
     private void DetailSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         _detailBoost = (float)(e.NewValue / 100.0);
         _durability.Settings.DetailPercent = e.NewValue;
-        if (DetailLabel != null) DetailLabel.Text = $"CLAHE + MTF CLARITY: {(int)Math.Round(e.NewValue)}%";
+        if (DetailLabel != null) DetailLabel.Text = $"OPTICAL MTF CLARITY: {(int)Math.Round(e.NewValue)}%";
     }
 
     private void AutoLiftCheck_Changed(object sender, RoutedEventArgs e) { if (AutoLiftCheck != null) _autoDynamicRange = AutoLiftCheck.IsChecked == true; }
@@ -565,6 +565,61 @@ public partial class MainWindow : Window
             TimerCountdownText.Visibility = Visibility.Collapsed;
         }
         await CaptureMasterStillAsync(_hdrEnabled ? 3 : 1);
+    }
+
+    private async void BtnRawDng_Click(object sender, RoutedEventArgs e)
+    {
+        if (_latestRawFrame == null || _latestRawW <= 0 || _latestRawH <= 0)
+        {
+            StatusText.Text = "No frame ready yet";
+            return;
+        }
+        try
+        {
+            if (ShutterSoundCheck.IsChecked == true) SaraviSoundEffects.PlayShutterClick();
+            ShutterFlash.Visibility = Visibility.Visible;
+
+            var frames = new List<byte[]>();
+            for (int i = 0; i < 3; i++)
+            {
+                byte[] copy = new byte[_latestRawFrame.Length];
+                Buffer.BlockCopy(_latestRawFrame, 0, copy, 0, copy.Length);
+                frames.Add(copy);
+                if (i < 2) await Task.Delay(60);
+            }
+            int rw = _latestRawW, rh = _latestRawH;
+            bool mx = _mirrorX, fy = _flipY;
+            float shaderZoom = (float)Math.Max(1.0, _currentZoom / Math.Min(_currentZoom, Math.Max(1.0, _media.MaxHardwareZoom)));
+            string model = _media.ActiveDevice?.Name ?? "HP Webcam";
+            var snapParams = BuildRenderParameters(shaderZoom, _outputMode == OutputResolutionMode.Native ? OutputResolutionMode.Qhd2K : _outputMode);
+
+            string dngPath = await Task.Run(() =>
+            {
+                string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Saravi");
+                Directory.CreateDirectory(dir);
+                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+                string outDng = System.IO.Path.Combine(dir, $"SARAVI_WIN_RAW16_{stamp}.dng");
+                byte[] dngBytes = SaraviDngWriter.EncodeLinearDng16MultiFrame(frames, rw, rh, mx, fy, shaderZoom, model);
+                SaraviDurabilityGuard.WriteBytesAtomic(outDng, dngBytes);
+
+                // Companion 2K preview PNG so Gallery corner thumbnail refreshes immediately
+                ProcessedFrame preview = _processor.FuseHdrMaster(frames, rw, rh, snapParams);
+                string outPng = System.IO.Path.Combine(dir, $"SARAVI_WIN_RAW16_{stamp}_PREVIEW.png");
+                SaraviDurabilityGuard.WriteBytesAtomic(outPng, SaraviFrameProcessor.EncodePngTopDown(preview.Pixels, preview.Width, preview.Height));
+                return outDng;
+            });
+
+            await Task.Delay(80);
+            ShutterFlash.Visibility = Visibility.Collapsed;
+            RefreshGalleryCornerThumbnail();
+            StatusText.Text = $"RAW DNG 16-BIT SAVED: {System.IO.Path.GetFileName(dngPath)}";
+        }
+        catch (Exception ex)
+        {
+            ShutterFlash.Visibility = Visibility.Collapsed;
+            _durability.LogCrash("BtnRawDng", ex);
+            StatusText.Text = $"DNG error: {ex.Message}";
+        }
     }
 
     private async void BtnBurst_Click(object sender, RoutedEventArgs e)

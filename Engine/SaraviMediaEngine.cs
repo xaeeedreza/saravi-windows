@@ -18,11 +18,11 @@ using Windows.Storage;
 namespace SaraviWindows.Engine;
 
 /// <summary>
-/// Saravi Windows v3.0.0 Hardened Root Camera Engine:
+/// Saravi Windows v3.1.0 Hardened Root Camera Engine:
 ///  - Selects smooth >=24fps formats first (avoids sluggish 10fps webcam modes)
-///  - Requests top-down MediaEncodingSubtypes.Nv12 first & converts via OpenCvSharp YUV2BGRA_NV12
+///  - Requests top-down MediaEncodingSubtypes.Nv12 first & verifies exact plane strides before copy
 ///  - Falls back to Bgra8 and checks MF_MT_DEFAULT_STRIDE negative bottom-up flag automatically
-///  - Fixes v2.0.0 HW PROBE COMException (0x80070032) by guarding ZoomControl.Supported before reading Min/Max/Step
+///  - Guards ZoomControl.Supported before reading Min/Max/Step
 /// </summary>
 public sealed class SaraviMediaEngine : IAsyncDisposable
 {
@@ -212,15 +212,29 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
 
             if (_usingNv12Reader && sb.BitmapPixelFormat == BitmapPixelFormat.Nv12)
             {
-                int nv12Len = w * h * 3 / 2;
-                if (_nv12Buffer.Length != nv12Len) _nv12Buffer = new byte[nv12Len];
-                sb.CopyToBuffer(_nv12Buffer.AsBuffer());
-                using var nv12Mat = Mat.FromPixelData(h * 3 / 2, w, MatType.CV_8UC1, _nv12Buffer);
-                using var bgraMat = new Mat(h, w, MatType.CV_8UC4);
-                Cv2.CvtColor(nv12Mat, bgraMat, ColorConversionCodes.YUV2BGRA_NV12);
-                Marshal.Copy(bgraMat.Data, _copyBuffer, 0, needBgra);
-                OnFrameReady?.Invoke(_copyBuffer, w, h);
-                return;
+                bool tightNv12 = false;
+                using (var bmpBuf = sb.LockBuffer(BitmapBufferAccessMode.Read))
+                {
+                    if (bmpBuf.GetPlaneCount() >= 2)
+                    {
+                        var p0 = bmpBuf.GetPlaneDescription(0);
+                        var p1 = bmpBuf.GetPlaneDescription(1);
+                        tightNv12 = p0.Stride == w && p0.StartIndex == 0 && p0.Height == h &&
+                                    p1.Stride == w && p1.StartIndex == w * h;
+                    }
+                }
+                if (tightNv12)
+                {
+                    int nv12Len = w * h * 3 / 2;
+                    if (_nv12Buffer.Length != nv12Len) _nv12Buffer = new byte[nv12Len];
+                    sb.CopyToBuffer(_nv12Buffer.AsBuffer());
+                    using var nv12Mat = Mat.FromPixelData(h * 3 / 2, w, MatType.CV_8UC1, _nv12Buffer);
+                    using var bgraMat = new Mat(h, w, MatType.CV_8UC4);
+                    Cv2.CvtColor(nv12Mat, bgraMat, ColorConversionCodes.YUV2BGRA_NV12);
+                    Marshal.Copy(bgraMat.Data, _copyBuffer, 0, needBgra);
+                    OnFrameReady?.Invoke(_copyBuffer, w, h);
+                    return;
+                }
             }
 
             if (sb.BitmapPixelFormat != BitmapPixelFormat.Bgra8 || sb.BitmapAlphaMode != BitmapAlphaMode.Ignore)
@@ -407,8 +421,8 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         var sb = new StringBuilder();
         sb.AppendLine($"Device: {ActiveDevice?.Name ?? "None"}");
         sb.AppendLine($"Native Format: {ActiveFormat?.Label ?? "None"}");
-        sb.AppendLine($"Ingest: {(_usingNv12Reader ? "Top-Down NV12 -> OpenCvSharp4" : "BGRA8 (stride-checked)")}");
-        sb.AppendLine("Optics: Canon EOS R5 II + EF-S 18-55mm IS STM • OpenCvSharp4 Lanczos4 + CLAHE");
+        sb.AppendLine($"Ingest: {(_usingNv12Reader ? "Top-Down NV12 (stride-verified) -> OpenCvSharp4" : "BGRA8 (stride-checked)")}");
+        sb.AppendLine("Optics: Canon EOS R5 II + EF-S 18-55mm IS STM • v3.1 YCrCb Split + MTF + LinearRaw 16-bit DNG 1.4 Enabled");
         sb.AppendLine("----------------------------------------");
         var vdc = _capture?.VideoDeviceController;
         if (vdc != null)
