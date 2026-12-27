@@ -178,7 +178,7 @@ public sealed class SaraviMediaEngine : IAsyncDisposable
         var z = _capture?.VideoDeviceController?.ZoomControl;
         if (z != null && z.Supported)
         {
-            double clamped = Math.Clamp(zoom, z.Min, z.Max);
+            float clamped = (float)Math.Clamp(zoom, z.Min, z.Max);
             z.Value = clamped;
         }
     }
